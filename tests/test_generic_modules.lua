@@ -372,3 +372,32 @@ H.test("[quests / bridges / migrations] 剧情任务联动、地图世界事件�
     H.eq(310, migrated_game:capability("wallet"):balance("credit"), "迁移链正确升级旧档并保留原状态")
     H.truthy(migrated_game:capability("quests"):is_completed("scout_sector"))
 end)
+
+H.test("generic modules/runtime: top-level simulation & utilityAi config keys work without capabilities table", function()
+    local headless = require("adapters.headless.adapter")
+    local json = require("kernel.multi.json")
+
+    local rt = headless.new_runtime({
+        files = {
+            ["game-config.json"] = json.encode({
+                version = 1,
+                gameId = "top_level_cfg_demo",
+                simulation = { step_dt = 0.05, max_substeps = 3 },
+                utilityAi = true,
+            }),
+        },
+        manifest = { game_config = "game-config.json" },
+    })
+
+    rt:new_game()
+    H.truthy(rt:has_capability("simulation"), "top-level game-config.simulation object enables simulation capability")
+    H.truthy(rt:has_capability("utility_ai"), "top-level game-config.utilityAi enables utility_ai capability")
+    local sim = rt:capability("simulation")
+    H.eq(0.05, sim:snapshot().step_dt)
+    H.eq(3, sim:snapshot().max_substeps)
+
+    local adv = sim:step(0.12)
+    H.eq(2, adv.executed_ticks)
+    H.falsy(rt:has_capability("wallet"), "unconfigured modules stay unloaded")
+    H.falsy(rt:has_capability("story"), "unconfigured story module stays unloaded")
+end)

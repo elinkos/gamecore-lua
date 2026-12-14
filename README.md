@@ -63,6 +63,28 @@ python -I scripts/serve_web.py
   `main.gui_script` 只做渲染与几何；布局按实际窗口自适应（PLAN §11.2），
   规则一律由内核裁决，UI 不写规则。
 
+## 模块化多品类运行时架构（`kernel/multi/`，推荐新项目入口）
+
+除面向既有 `guihe` 交互叙事项目的兼容入口 `kernel/init.lua` 外，本仓库主推全按需组合的
+多品类纯 Lua 内核 **`kernel/multi/`**（兼容 Lua 5.1 / LuaJIT 2.1 / Lua 5.3 / Lua 5.4 / Lua 5.5）：
+
+- **严格按需装配（无题材/RPG 默认绑定）**：`kernel/multi/runtime.lua` + `kernel/multi/game.lua`
+  按 `game-config.json`（含 `capabilities` 表、模块内容键，以及顶层 `simulation` /
+  `utilityAi` / `enableSimulation` / `enableUtilityAi` 等配置）拓扑组合能力；**未注册的
+  模块不会进入运行时实例，也不会向存档 `sections` 注入任何多余字段**。
+- **跨品类通用能力模块**：
+  - `simulation`（`kernel/multi/simulation.lua`）：定步长仿真调度、防死亡螺旋钳制、倍速与暂停。
+  - `status_effects`（`kernel/multi/status_effects.lua`）：Tag、叠层策略与属性修饰器。
+  - `localization`（`kernel/multi/localization.lua`）：多语言回退链与 `{key}`/`$key$` 插值。
+  - `utility_ai`（`kernel/multi/utility_ai.lua`）：纯效用评分与决策选择器。
+  - `quests` / `story_quests`（`kernel/multi/quests.lua`、`kernel/multi/story_quests.lua`）：通用任务目标与奖励联动。
+  - `resources` / `clock` / `map` / `world_events` / `battle` / `mud` / `story` / `map_world_events`：均通过事件总线与桥接能力解耦挂载，并支持用户自定义 capability 与两级存档迁移（`migrations.format` + `migrations.sections`）。
+- **多引擎适配层与示例**：
+  - 适配器：`adapters/defold/multi_adapter.lua`（及单机兼容 `adapters/defold/adapter.lua`）、
+    `adapters/love2d/adapter.lua`、`adapters/godot/adapter.lua`、`adapters/headless/adapter.lua`。
+  - 多品类/跨引擎示例：`examples/multi_battle/run_example.py`、`examples/multi_cross_engine/cross_engine_example.lua`。
+  - 自动化测试入口：`scripts/run_tests.py`（跨 5 个 Lua 运行时验证 1,100+ 用例）。
+
 ## 验证范围（如实声明，2026-11-20 第二阶段）
 
 已验证：

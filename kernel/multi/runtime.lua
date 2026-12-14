@@ -270,8 +270,18 @@ local function resolve_enable_flags(options, content)
     if c.localization ~= nil then e.localization = true end
     if c.status_effects ~= nil then e.status_effects = true end
     if c.quests ~= nil then e.quests = true end
-    if options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then e.simulation = true end
-    if options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then e.utility_ai = true end
+    local sim_cfg = options.simulation ~= nil and options.simulation or cfg_pick(gc, "simulation", "simulationConfig")
+    if sim_cfg ~= nil then
+        e.simulation = sim_cfg
+    elseif options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then
+        e.simulation = true
+    end
+    local ai_cfg = options.utility_ai ~= nil and options.utility_ai or cfg_pick(gc, "utilityAi", "utility_ai")
+    if ai_cfg ~= nil then
+        e.utility_ai = ai_cfg
+    elseif options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then
+        e.utility_ai = true
+    end
     if c.time_keys ~= nil or options.enable_time_keys then
         e.clock = true
         e.time_keys = true
