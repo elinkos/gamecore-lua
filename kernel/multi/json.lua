@@ -1,0 +1,412 @@
+-- kernel/multi/json.lua -- 纯 Lua 跨版本 RFC 8259 JSON 编解码器（Lua 5.1 / LuaJIT / 5.3 / 5.4 / 5.5）。
+-- 硬约束：零引擎 API、零 io/os/debug、零全局状态、零动态执行；确定性键序输出。
+
+local util = require("kernel.util")
+
+local M = {}
+
+local DEFAULT_MAX_DEPTH = 64
+local MAX_SAFE_INT = 9007199254740991 -- 2^53 - 1
+
+local ESCAPE_ENCODE = {
+    ['"'] = '\\"',
+    ['\\'] = '\\\\',
+    ['\b'] = '\\b',
+    ['\f'] = '\\f',
+    ['\n'] = '\\n',
+    ['\r'] = '\\r',
+    ['\t'] = '\\t',
+}
+
+local ESCAPE_DECODE = {
+    ['"'] = '"',
+    ['\\'] = '\\',
+    ['/'] = '/',
+    b = '\b',
+    f = '\f',
+    n = '\n',
+    r = '\r',
+    t = '\t',
+}
+
+local function encode_utf8(cp)
+    if cp <= 0x7F then
+        return string.char(cp)
+    elseif cp <= 0x7FF then
+        local b1 = 0xC0 + math.floor(cp / 64)
+        local b2 = 0x80 + (cp % 64)
+        return string.char(b1, b2)
+    elseif cp <= 0xFFFF then
+        local b1 = 0xE0 + math.floor(cp / 4096)
+        local rem = cp % 4096
+        local b2 = 0x80 + math.floor(rem / 64)
+        local b3 = 0x80 + (rem % 64)
+        return string.char(b1, b2, b3)
+    elseif cp <= 0x10FFFF then
+        local b1 = 0xF0 + math.floor(cp / 262144)
+        local rem1 = cp % 262144
+        local b2 = 0x80 + math.floor(rem1 / 4096)
+        local rem2 = rem1 % 4096
+        local b3 = 0x80 + math.floor(rem2 / 64)
+        local b4 = 0x80 + (rem2 % 64)
+        return string.char(b1, b2, b3, b4)
+    end
+    util.fail("invalid_argument", "json.decode: Unicode 码点越界: " .. tostring(cp))
+end
+
+local function normalize_options(options)
+    if options == nil then
+        return { max_depth = DEFAULT_MAX_DEPTH, empty_table_as = "object" }
+    end
+    if type(options) ~= "table" then
+        util.fail("invalid_argument", "json 选项必须是表或 nil。")
+    end
+    local max_depth = options.max_depth
+    if max_depth == nil then
+        max_depth = DEFAULT_MAX_DEPTH
+    elseif not util.is_integer(max_depth) or max_depth < 1 or max_depth > 1000 then
+        util.fail("invalid_argument", "json options.max_depth 必须是 1..1000 的整数。")
+    end
+    local empty_table_as = options.empty_table_as
+    if empty_table_as == nil then
+        empty_table_as = "object"
+    elseif empty_table_as ~= "object" and empty_table_as ~= "array" then
+        util.fail("invalid_argument", "json options.empty_table_as 仅支持 'object' 或 'array'。")
+    end
+    return {
+        max_depth = max_depth,
+        empty_table_as = empty_table_as,
+    }
+end
+
+local function escape_char(ch)
+    local esc = ESCAPE_ENCODE[ch]
+    if esc then
+        return esc
+    end
+    local byte = string.byte(ch)
+    if byte < 0x20 then
+        return string.format("\\u%04x", byte)
+    end
+    return ch
+end
+
+local function encode_string(str)
+    if not string.find(str, '[%c"\\]') then
+        return '"' .. str .. '"'
+    end
+    return '"' .. string.gsub(str, '[%c"\\]', escape_char) .. '"'
+end
+
+local function classify_table(tbl, empty_table_as)
+    local key_count = 0
+    local max_index = 0
+    local has_string = false
+    for k in pairs(tbl) do
+        key_count = key_count + 1
+        local tk = type(k)
+        if tk == "number" then
+            if not util.is_integer(k) or k < 1 or has_string then
+                util.fail("invalid_argument", "json.encode 不支持稀疏数组或混合键表。")
+            end
+            if k > max_index then
+                max_index = k
+            end
+        elseif tk == "string" then
+            if max_index > 0 then
+                util.fail("invalid_argument", "json.encode 不支持数组与字符串键混合的表。")
+            end
+            has_string = true
+        else
+            util.fail("invalid_argument", "json.encode 仅支持字符串键或连续正整数数组键，实际键类型: " .. tk)
+        end
+    end
+    if key_count == 0 then
+        return empty_table_as, 0
+    end
+    if max_index > 0 then
+        if max_index ~= key_count then
+            util.fail("invalid_argument", "json.encode 不支持含空洞的稀疏数组。")
+        end
+        return "array", max_index
+    end
+    return "object", key_count
+end
+
+local function encode_value(value, opts, depth, seen)
+    local tv = type(value)
+    if tv == "nil" then
+        return "null"
+    elseif tv == "boolean" then
+        return value and "true" or "false"
+    elseif tv == "number" then
+        if value ~= value or value == math.huge or value == -math.huge then
+            util.fail("invalid_argument", "json.encode 不支持 NaN 或 ±Inf: " .. tostring(value))
+        end
+        if math.floor(value) == value and math.abs(value) <= MAX_SAFE_INT then
+            local normalized = (value == 0) and 0 or value
+            return string.format("%.0f", normalized)
+        end
+        return string.format("%.17g", value)
+    elseif tv == "string" then
+        return encode_string(value)
+    elseif tv == "table" then
+        if seen[value] then
+            util.fail("invalid_argument", "json.encode 检测到循环引用。")
+        end
+        if depth > opts.max_depth then
+            util.fail("invalid_argument", "json.encode 嵌套深度超过上限 " .. tostring(opts.max_depth))
+        end
+        seen[value] = true
+        local kind, count = classify_table(value, opts.empty_table_as)
+        if count == 0 then
+            seen[value] = nil
+            return kind == "array" and "[]" or "{}"
+        end
+        local parts = {}
+        if kind == "array" then
+            parts[1] = "["
+            for i = 1, count do
+                if i > 1 then
+                    parts[#parts + 1] = ","
+                end
+                parts[#parts + 1] = encode_value(value[i], opts, depth + 1, seen)
+            end
+            parts[#parts + 1] = "]"
+        else
+            local keys = {}
+            for k in pairs(value) do
+                keys[#keys + 1] = k
+            end
+            table.sort(keys)
+            parts[1] = "{"
+            local wrote = false
+            for _, k in ipairs(keys) do
+                local v = value[k]
+                if v ~= nil then
+                    if wrote then
+                        parts[#parts + 1] = ","
+                    end
+                    parts[#parts + 1] = encode_string(k)
+                    parts[#parts + 1] = ":"
+                    parts[#parts + 1] = encode_value(v, opts, depth + 1, seen)
+                    wrote = true
+                end
+            end
+            parts[#parts + 1] = "}"
+        end
+        seen[value] = nil
+        return table.concat(parts)
+    end
+    util.fail("invalid_argument", "json.encode 不支持的值类型: " .. tv)
+end
+
+function M.encode(value, options)
+    local opts = normalize_options(options)
+    return encode_value(value, opts, 1, {})
+end
+
+local function skip_ws(text, pos)
+    local b = string.byte(text, pos)
+    if b ~= 32 and b ~= 9 and b ~= 10 and b ~= 13 then
+        return pos
+    end
+    return string.find(text, "[^ \t\r\n]", pos + 1) or (#text + 1)
+end
+
+local function parse_hex4(text, pos)
+    local hex = string.sub(text, pos, pos + 3)
+    if #hex < 4 or not hex:match("^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then
+        util.fail("invalid_argument", "json.decode: 非法 \\u 转义 @" .. tostring(pos))
+    end
+    return tonumber(hex, 16)
+end
+
+local function parse_string(text, pos)
+    pos = pos + 1
+    local start = pos
+    local out = nil
+    while true do
+        local hit = string.find(text, '[%c"\\]', pos)
+        if not hit then
+            util.fail("invalid_argument", "json.decode: 字符串未闭合。")
+        end
+        local ch = string.sub(text, hit, hit)
+        if ch == '"' then
+            if out == nil then
+                return string.sub(text, start, hit - 1), hit + 1
+            end
+            if hit > start then
+                out[#out + 1] = string.sub(text, start, hit - 1)
+            end
+            return table.concat(out), hit + 1
+        elseif ch == "\\" then
+            if out == nil then
+                out = {}
+            end
+            if hit > start then
+                out[#out + 1] = string.sub(text, start, hit - 1)
+            end
+            local esc = string.sub(text, hit + 1, hit + 1)
+            if esc == "" then
+                util.fail("invalid_argument", "json.decode: 字符串转义未闭合 @" .. tostring(hit))
+            end
+            local simple = ESCAPE_DECODE[esc]
+            if simple then
+                out[#out + 1] = simple
+                pos = hit + 2
+            elseif esc == "u" then
+                local cp = parse_hex4(text, hit + 2)
+                pos = hit + 6
+                if cp >= 0xD800 and cp <= 0xDBFF then
+                    if string.sub(text, pos, pos + 1) ~= "\\u" then
+                        util.fail("invalid_argument", "json.decode: 孤立的高代理项 @" .. tostring(pos))
+                    end
+                    local low = parse_hex4(text, pos + 2)
+                    if low < 0xDC00 or low > 0xDFFF then
+                        util.fail("invalid_argument", "json.decode: 非法低代理项 @" .. tostring(pos))
+                    end
+                    cp = 0x10000 + (cp - 0xD800) * 1024 + (low - 0xDC00)
+                    pos = pos + 6
+                elseif cp >= 0xDC00 and cp <= 0xDFFF then
+                    util.fail("invalid_argument", "json.decode: 非法孤立低代理项 @" .. tostring(pos))
+                end
+                out[#out + 1] = encode_utf8(cp)
+            else
+                util.fail("invalid_argument", "json.decode: 未知转义 \\" .. esc .. " @" .. tostring(hit))
+            end
+            start = pos
+        else
+            local byte = string.byte(ch)
+            if byte < 0x20 then
+                util.fail("invalid_argument", "json.decode: 字符串含未转义控制字符 @" .. tostring(hit))
+            end
+            -- 0x7F DEL 允许作为 JSON 字符串内合法字符原样保留，仅跳过继续扫描。
+            pos = hit + 1
+        end
+    end
+end
+
+local function parse_number(text, pos)
+    local s, e = string.find(text, "^%-?%d+%.?%d*[eE]?[%+%-]?%d*", pos)
+    if not s then
+        util.fail("invalid_argument", "json.decode: 非法数字 @" .. tostring(pos))
+    end
+    local raw = string.sub(text, s, e)
+    -- Strict RFC 8259 check: no leading zero except "0", no trailing '.', valid exponent digits.
+    if not (raw:match("^%-?0$")
+        or raw:match("^%-?[1-9]%d*$")
+        or raw:match("^%-?0%.%d+$")
+        or raw:match("^%-?[1-9]%d*%.%d+$")
+        or raw:match("^%-?0[eE][%+%-]?%d+$")
+        or raw:match("^%-?[1-9]%d*[eE][%+%-]?%d+$")
+        or raw:match("^%-?0%.%d+[eE][%+%-]?%d+$")
+        or raw:match("^%-?[1-9]%d*%.%d+[eE][%+%-]?%d+$")) then
+        util.fail("invalid_argument", "json.decode: 数字格式不符合 RFC 8259: " .. raw)
+    end
+    local num = tonumber(raw)
+    if not num or num == math.huge or num == -math.huge then
+        util.fail("invalid_argument", "json.decode: 数字解析溢出: " .. raw)
+    end
+    return num, e + 1
+end
+
+local parse_value
+
+local function parse_array(text, pos, opts, depth)
+    if depth > opts.max_depth then
+        util.fail("invalid_argument", "json.decode 嵌套深度超过上限 " .. tostring(opts.max_depth))
+    end
+    pos = skip_ws(text, pos + 1)
+    local out = {}
+    if string.sub(text, pos, pos) == "]" then
+        return out, pos + 1
+    end
+    local idx = 1
+    while true do
+        local val
+        val, pos = parse_value(text, skip_ws(text, pos), opts, depth + 1)
+        out[idx] = val
+        idx = idx + 1
+        pos = skip_ws(text, pos)
+        local ch = string.sub(text, pos, pos)
+        if ch == "," then
+            pos = pos + 1
+        elseif ch == "]" then
+            return out, pos + 1
+        else
+            util.fail("invalid_argument", "json.decode: 数组缺少 ',' 或 ']' @" .. tostring(pos))
+        end
+    end
+end
+
+local function parse_object(text, pos, opts, depth)
+    if depth > opts.max_depth then
+        util.fail("invalid_argument", "json.decode 嵌套深度超过上限 " .. tostring(opts.max_depth))
+    end
+    pos = skip_ws(text, pos + 1)
+    local out = {}
+    if string.sub(text, pos, pos) == "}" then
+        return out, pos + 1
+    end
+    while true do
+        pos = skip_ws(text, pos)
+        if string.sub(text, pos, pos) ~= '"' then
+            util.fail("invalid_argument", "json.decode: 对象键必须是字符串 @" .. tostring(pos))
+        end
+        local key
+        key, pos = parse_string(text, pos)
+        pos = skip_ws(text, pos)
+        if string.sub(text, pos, pos) ~= ":" then
+            util.fail("invalid_argument", "json.decode: 对象缺少 ':' @" .. tostring(pos))
+        end
+        local val
+        val, pos = parse_value(text, skip_ws(text, pos + 1), opts, depth + 1)
+        out[key] = val
+        pos = skip_ws(text, pos)
+        local ch = string.sub(text, pos, pos)
+        if ch == "," then
+            pos = pos + 1
+        elseif ch == "}" then
+            return out, pos + 1
+        else
+            util.fail("invalid_argument", "json.decode: 对象缺少 ',' 或 '}' @" .. tostring(pos))
+        end
+    end
+end
+
+parse_value = function(text, pos, opts, depth)
+    pos = skip_ws(text, pos)
+    local ch = string.sub(text, pos, pos)
+    if ch == "{" then
+        return parse_object(text, pos, opts, depth)
+    elseif ch == "[" then
+        return parse_array(text, pos, opts, depth)
+    elseif ch == '"' then
+        return parse_string(text, pos)
+    elseif ch == "-" or (ch >= "0" and ch <= "9") then
+        return parse_number(text, pos)
+    elseif string.sub(text, pos, pos + 3) == "true" then
+        return true, pos + 4
+    elseif string.sub(text, pos, pos + 4) == "false" then
+        return false, pos + 5
+    elseif string.sub(text, pos, pos + 3) == "null" then
+        return nil, pos + 4
+    end
+    util.fail("invalid_argument", "json.decode: 意外字符 '" .. ch .. "' @" .. tostring(pos))
+end
+
+function M.decode(text, options)
+    if type(text) ~= "string" then
+        util.fail("invalid_argument", "json.decode 需要字符串，实际: " .. type(text))
+    end
+    local opts = normalize_options(options)
+    local value, pos = parse_value(text, 1, opts, 1)
+    pos = skip_ws(text, pos)
+    if pos <= #text then
+        util.fail("invalid_argument", "json.decode: 末尾有多余内容 @" .. tostring(pos))
+    end
+    return value
+end
+
+return M

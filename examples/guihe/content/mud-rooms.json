@@ -1,0 +1,166 @@
+[
+  {
+    "id": "free_jianghu_inn",
+    "name": "三十年后·无名驿站",
+    "description": "三十年后的江湖不再围着旧案转。无名驿站靠着一条新商路，来往的人谈天气、货价和下一段人生，没有人等你去接续旧日正篇。",
+    "exits": [],
+    "interactables": [
+      {
+        "id": "rest_at_free_inn",
+        "name": "在驿站歇脚",
+        "command": "rest",
+        "description": "整理行囊，决定下一段自由人生从哪里开始。",
+        "effects": [
+          { "type": "text", "text": "你在无名驿站记下今日的行程。三十年后的江湖，等着你自己写下第一笔。" },
+          { "type": "advance_time", "timeSlots": 1 },
+          { "type": "journal", "text": "从三十年后的无名驿站开始自由江湖人生。" }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "今日已经歇够，新的行程正在等你决定。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_entrance",
+    "name": "归鹤渡入口",
+    "description": "河雾压着渡口，封渡木牌挂在栈桥中央。等船的人不敢大声说话，北面的山道传来隐约军鼓声。",
+    "exits": [
+      { "direction": "east", "targetRoomId": "zyty_guihe_soup_stall", "label": "阿芦的汤摊", "aliases": ["东", "汤摊"] },
+      { "direction": "north", "targetRoomId": "zyty_guihe_notice", "label": "渡口告示牌", "aliases": ["北", "告示"] },
+      { "direction": "south", "targetRoomId": "zyty_guihe_storyteller", "label": "河堤说书棚", "aliases": ["南", "说书棚"] },
+      { "direction": "west", "targetRoomId": "zyty_guihe_pier", "label": "封锁栈桥", "aliases": ["西", "栈桥"] }
+    ],
+    "interactables": [
+      {
+        "id": "observe_ferry",
+        "name": "观察渡口",
+        "command": "observe",
+        "description": "合一宫弟子分列两岸，船夫把缆绳收得很紧。这里不像普通封渡，更像是在等一个必须经过的人。",
+        "effects": [
+          { "type": "text", "text": "你没有靠近栈桥，只记住了弟子换岗的节奏和三处渡民聚集区域。" },
+          { "type": "advance_time", "timeSlots": 1 }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "渡口的换岗和人群分布已经记下。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_soup_stall",
+    "name": "归鹤渡汤摊",
+    "description": "棚布被河风吹得不断作响。少女守着一口热汤锅，锅边放着三只缺口不同的粗碗。邻桌的白衣剑客始终没有碰剑。",
+    "exits": [
+      { "direction": "west", "targetRoomId": "zyty_guihe_entrance", "label": "渡口入口", "aliases": ["西", "入口"] }
+    ],
+    "interactables": [
+      {
+        "id": "drink_soup",
+        "name": "喝热汤",
+        "command": "drink",
+        "description": "阿芦把一碗热汤推到你面前。她只关心封渡会不会让自家断粮。",
+        "effects": [
+          { "type": "text", "text": "汤里葱放得不少，盐却少了一点。阿芦说，合一宫以捉拿魔修为名封渡三日。" },
+          { "type": "advance_time", "timeSlots": 1 },
+          { "type": "journal", "text": "在归鹤渡汤摊得知合一宫以捉拿魔修为名封渡三日。" }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "阿芦已经没有多余的汤碗了。" }
+      },
+      {
+        "id": "ask_soup_girl",
+        "name": "询问阿芦",
+        "command": "ask",
+        "description": "阿芦抬头看了你一眼，没有认出告示上的人。",
+        "flow": { "type": "story", "targetId": "zyty_guihe_ask_aflu" },
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "阿芦已经把能说的都告诉你了。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_notice",
+    "name": "渡口告示牌",
+    "description": "湿透的悬赏告示贴了三层。最底下那张画像仍是十七岁的少年模样。",
+    "exits": [
+      { "direction": "south", "targetRoomId": "zyty_guihe_entrance", "label": "归鹤渡入口", "aliases": ["南", "入口"] }
+    ],
+    "interactables": [
+      {
+        "id": "read_bounty",
+        "name": "查看悬赏",
+        "command": "read",
+        "description": "告示上的罪名写得很满，却没有一项证据。",
+        "effects": [
+          { "type": "text", "text": "你看见自己的旧画像。画得倒比本人年轻。告示没有写长明城里究竟发生了什么。" },
+          { "type": "set_story_flag", "targetId": "zyty_guihe_bounty_seen" },
+          { "type": "advance_time", "timeSlots": 1 }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "悬赏告示上的字不会再改变。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_storyteller",
+    "name": "河堤说书棚",
+    "description": "说书人把长明城旧案讲成一段猎奇公案，棚外却有真正失去家人与商路的人停下来听。",
+    "exits": [
+      { "direction": "north", "targetRoomId": "zyty_guihe_entrance", "label": "归鹤渡入口", "aliases": ["北", "入口"] }
+    ],
+    "interactables": [
+      {
+        "id": "hear_longming_rumor",
+        "name": "听民间版本",
+        "command": "listen",
+        "description": "听听十年后的江湖如何讲述长明城和照夜魔君。",
+        "effects": [
+          { "type": "text", "text": "说书人口中的沈照夜以全城血肉炼灯，又携秘宝遁入玄海。台下有人叫好，也有人问：若全城都死了，为何十年间从未找到一具尸体？" },
+          { "type": "set_story_flag", "targetId": "zyty_guihe_public_rumor_heard" },
+          { "type": "advance_time", "timeSlots": 1 },
+          { "type": "journal", "text": "在归鹤渡听见长明城旧案的民间版本，也听见有人质疑十年间从未发现尸体。" }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "这一回书已经听完。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_mark",
+    "name": "废弃行道会暗记",
+    "description": "渡口西侧的墙根长满湿苔，砖缝里藏着半枚铜扣。暗记已经被人刮掉一半。",
+    "exits": [
+      { "direction": "east", "targetRoomId": "zyty_guihe_pier", "label": "封锁栈桥", "aliases": ["东", "栈桥"] }
+    ],
+    "interactables": [
+      {
+        "id": "investigate_mark",
+        "name": "调查暗记",
+        "command": "investigate",
+        "description": "铜扣背面刻着行道会旧式护送编号，最后一位数字被刀刃削去。",
+        "effects": [
+          { "type": "text", "text": "铜扣不是遗失物，而是有人故意留下的求救标记。编号指向十年前鲁沧行参与的护送。" },
+          { "type": "set_story_flag", "targetId": "zyty_lu_cangxing_clue" },
+          { "type": "advance_time", "timeSlots": 1 },
+          { "type": "journal", "text": "在归鹤渡找到鲁沧行失踪前留下的行道会护送暗记。" }
+        ],
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "暗记已经被完整记下。" }
+      }
+    ]
+  },
+  {
+    "id": "zyty_guihe_pier",
+    "name": "封锁栈桥",
+    "description": "三百名渡民被困在河岸两侧。河灯困阵还没有启动，但四处阵眼已经埋入水下。",
+    "exits": [
+      { "direction": "east", "targetRoomId": "zyty_guihe_entrance", "label": "归鹤渡入口", "aliases": ["东", "入口"] },
+      { "direction": "west", "targetRoomId": "zyty_guihe_mark", "label": "废弃行道会暗记", "aliases": ["西", "暗记"] }
+    ],
+    "interactables": [
+      {
+        "id": "inspect_array_eye",
+        "name": "观察阵眼",
+        "command": "inspect",
+        "description": "水面下有四处微弱灵光，阵法启动后会先牵引栈桥和渡船。",
+        "conditions": [
+          { "type": "has_story_flag", "targetId": "zyty_guihe_bounty_seen", "message": "先看清合一宫公开的悬赏告示，再判断阵眼布置。" }
+        ],
+        "flow": { "type": "story", "targetId": "zyty_guihe_inspect_array" },
+        "execution": { "maxExecutions": 1, "exhaustedMessage": "四处阵眼的位置已经记在脑中。" }
+      }
+    ]
+  }
+]

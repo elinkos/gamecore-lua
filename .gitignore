@@ -1,0 +1,21 @@
+# Defold build / editor caches
+build/
+artifacts/
+.internal/
+.defold/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Logs & temp files
+*.log
+*.tmp
+
+# IDE & OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

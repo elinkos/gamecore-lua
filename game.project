@@ -1,0 +1,31 @@
+[project]
+title = 归鹤渡 · lua-rpg 内核示例
+version = 0.1.0
+custom_resources = examples/guihe/content
+
+[bootstrap]
+main_collection = /examples/guihe/main/main.collectionc
+
+[display]
+width = 1280
+height = 800
+high_dpi = 0
+vsync = 1
+
+[input]
+game_binding = /examples/guihe/input/game.input_bindingc
+
+[render]
+default_render = /builtins/render/default.renderc
+clear_color_red = 0.035
+clear_color_green = 0.047
+clear_color_blue = 0.063
+
+[gui]
+max_count = 512
+
+[html5]
+scale_mode = Stretch
+
+[lua_rpg]
+selftest = 0

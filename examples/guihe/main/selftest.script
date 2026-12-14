@@ -1,0 +1,145 @@
+-- examples/guihe/main/selftest.script -- headless 自检入口。
+-- 通过环境变量 LUA_RPG_SELFTEST=1 触发（scripts/build_example.py --selftest）。
+-- 在真实 Defold 引擎内运行 PLAN §8 验收走查，逐条打印 PASS/FAIL 后 sys.exit。
+-- 不依赖 gui 渲染；与 tests/test_integration.lua 走同一场景。
+
+local CHECKS = { pass = 0, fail = 0, failures = {} }
+
+local function ok(cond, label, detail)
+    if cond then
+        CHECKS.pass = CHECKS.pass + 1
+        print("[PASS] " .. label)
+    else
+        CHECKS.fail = CHECKS.fail + 1
+        CHECKS.failures[#CHECKS.failures + 1] = label ..
+            (detail and (" :: " .. tostring(detail)) or "")
+        print("[FAIL] " .. label .. (detail and (" :: " .. tostring(detail)) or ""))
+    end
+    return cond
+end
+
+local function contains(lines, substr, label)
+    local found = false
+    for _, line in ipairs(lines or {}) do
+        if type(line) == "string" and string.find(line, substr, 1, true) then
+            found = true
+            break
+        end
+    end
+    return ok(found, label, "未找到子串: " .. substr)
+end
+
+local function finish_story(engine)
+    while engine:is_busy() do
+        local prompt = engine:get_pending_prompt()
+        assert(prompt, "busy 状态但没有 pending 提示")
+        if prompt.kind == "choice" then
+            local res = engine:story_reply(prompt.prompt_id, 1)
+            ok(res.success, "剧情选择回应", res.message)
+        else
+            local res = engine:story_reply(prompt.prompt_id)
+            ok(res.success, "剧情对白回应", res.message)
+        end
+    end
+end
+
+local function run_acceptance()
+    local adapter = require("adapters.defold.adapter")
+    local rpg = adapter.rpg
+
+    local engine = adapter.new_session()
+    ok(engine ~= nil, "引擎会话创建")
+    ok(engine:get_clock().year == 31, "三十年后开局（第 31 年）", engine:get_clock().year)
+
+    -- 1. 初始房间来自内容配置
+    local enter = engine:ensure_initial_room()
+    ok(enter.success, "进入初始房间", enter.message)
+    ok(engine:get_current_room_id() == "zyty_guihe_entrance", "初始房间为归鹤渡入口")
+
+    -- 2. look
+    local look = engine:execute("look")
+    ok(look.success, "look 成功")
+    contains(look.lines, "封渡木牌", "房间描述输出")
+
+    -- 3. 移动 + 喝汤（一次性，消耗 1 时辰）
+    ok(engine:execute("go east").success, "移动到汤摊")
+    local before = engine:get_clock().absolute_slots
+    local drink = engine:execute("drink drink_soup")
+    ok(drink.success, "喝汤成功", drink.message)
+    ok(engine:get_clock().absolute_slots == before + 1, "时辰 +1")
+    ok(engine:execute("drink drink_soup").code == "exhausted", "第二次喝汤被一次性拒绝")
+
+    -- 4. 阿芦问答：选择 0
+    local ask = engine:execute("ask ask_soup_girl")
+    ok(ask.success, "询问阿芦", ask.message)
+    local prompt = engine:get_pending_prompt()
+    ok(prompt ~= nil and prompt.kind == "dialogue", "对白提示")
+    ok(prompt.prompt_id == "zyty_guihe_ask_aflu#1", "稳定提示 ID", prompt.prompt_id)
+    ok(engine:execute("look").code == "story_busy", "忙状态拒绝 MUD 命令")
+    ok(engine:story_reply(prompt.prompt_id).success, "回应阿芦对白")
+    prompt = engine:get_pending_prompt()
+    ok(prompt ~= nil and prompt.kind == "choice", "选择提示")
+    ok(engine:story_reply("zyty_guihe_ask_aflu#999", 1).code == "stale_prompt", "过期提示 ID 拒绝")
+    ok(engine:story_reply(prompt.prompt_id, 99).code == "invalid_choice", "非法选项序号拒绝")
+    ok(engine:story_reply(prompt.prompt_id, 1).success, "选择 0")
+    finish_story(engine)
+    ok(engine:is_segment_completed("zyty_guihe_ask_aflu"), "阿芦段完成")
+    ok(engine:get_flags().zyty_guihe_answer_hostage ~= nil, "hostage 标记已设置")
+
+    -- 5. 告示牌
+    ok(engine:execute("go west").success, "回入口")
+    ok(engine:execute("go north").success, "到告示牌")
+    ok(engine:execute("read read_bounty").success, "读悬赏告示")
+    ok(engine:get_flags().zyty_guihe_bounty_seen ~= nil, "bounty_seen 标记已设置")
+
+    -- 6. 阵眼：分支命中 → 先撤渡民
+    ok(engine:execute("go south").success, "回入口")
+    ok(engine:execute("go west").success, "到栈桥")
+    local inspect = engine:execute("inspect inspect_array_eye")
+    ok(inspect.success, "阵眼剧情启动", inspect.message)
+    prompt = engine:get_pending_prompt()
+    ok(engine:story_reply(prompt.prompt_id).success, "主角对白回应")
+    prompt = engine:get_pending_prompt()
+    contains({ prompt.text }, "先撤渡民", "燕孤鸿关键台词")
+    finish_story(engine)
+    ok(engine:is_segment_completed("zyty_guihe_inspect_array"), "阵眼段完成")
+    ok(engine:get_flags().zyty_guihe_yan_support ~= nil, "yan_support 标记已设置")
+
+    -- 7. 保存/恢复
+    local record = engine:save()
+    ok(record ~= nil and record.version == 1, "存档导出")
+    local restored = rpg.restore(record, { content = adapter.load_content() })
+    ok(restored:get_current_room_id() == "zyty_guihe_pier", "恢复到栈桥")
+    ok(restored:get_clock().absolute_slots == engine:get_clock().absolute_slots, "时钟保持")
+    ok(restored:is_segment_completed("zyty_guihe_ask_aflu"), "完成段保持")
+    restored:execute("go east")
+    restored:execute("go east")
+    ok(restored:execute("drink drink_soup").code == "exhausted", "恢复后一次性交互保持")
+end
+
+function init(self)
+    -- 触发方式（二选一，见 scripts/build_example.py --selftest）：
+    --   1. dmengine 命令行 --config=lua_rpg.selftest=1（headless 自检用）
+    --   2. game.project [lua_rpg] selftest = 1
+    -- 注意：Defold 1.14 移除了 sys.get_config/sys.get_env，须用 sys.get_config_string。
+    local configured = sys.get_config_string("lua_rpg.selftest", "0")
+    if configured ~= "1" then
+        return -- 普通启动：不执行自检
+    end
+    print("== lua-rpg Defold headless 自检 ==")
+    print("示例版本: " .. tostring(sys.get_config_string("project.version", "?")))
+    local ok_run, err = pcall(run_acceptance)
+    if not ok_run then
+        CHECKS.fail = CHECKS.fail + 1
+        CHECKS.failures[#CHECKS.failures + 1] = "自检异常: " .. tostring(err)
+        print("[FAIL] 自检异常: " .. tostring(err))
+    end
+    print(string.format("== 自检结果：通过 %d，失败 %d ==", CHECKS.pass, CHECKS.fail))
+    if #CHECKS.failures > 0 then
+        for _, f in ipairs(CHECKS.failures) do
+            print("  - " .. f)
+        end
+    end
+    print("SELFTEST-PASS " .. CHECKS.pass .. " FAIL " .. CHECKS.fail)
+    sys.exit(CHECKS.fail > 0 and 1 or 0)
+end

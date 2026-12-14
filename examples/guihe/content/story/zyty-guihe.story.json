@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "segments": [
+    {
+      "name": "zyty_guihe_ask_aflu",
+      "steps": [
+        {
+          "kind": "dialogue",
+          "speaker": "阿芦",
+          "text": "都说在抓照夜魔君。那魔头真有传闻里那么厉害，抓他为何不去山里，偏要堵我们的船？"
+        },
+        {
+          "kind": "choice",
+          "prompt": {
+            "speaker": "$MALE$",
+            "text": "你怎么回答？"
+          },
+          "options": [
+            {
+              "text": "因为山里没有人质。",
+              "steps": [
+                {
+                  "kind": "command",
+                  "name": "set_flag",
+                  "args": [
+                    "zyty_guihe_answer_hostage"
+                  ]
+                },
+                {
+                  "kind": "dialogue",
+                  "speaker": "阿芦",
+                  "text": "你说得像是亲眼见过他们怎么布阵。那你可别往栈桥去，那里的人比船还多。"
+                }
+              ]
+            },
+            {
+              "text": "因为他们知道我要来。",
+              "steps": [
+                {
+                  "kind": "command",
+                  "name": "set_flag",
+                  "args": [
+                    "zyty_guihe_answer_confident"
+                  ]
+                },
+                {
+                  "kind": "dialogue",
+                  "speaker": "阿芦",
+                  "text": "你这口气，倒像那张告示上画的人。可告示上的人看着没这么会喝汤。"
+                }
+              ]
+            },
+            {
+              "text": "也许魔头喜欢喝汤。",
+              "steps": [
+                {
+                  "kind": "command",
+                  "name": "set_flag",
+                  "args": [
+                    "zyty_guihe_answer_soup"
+                  ]
+                },
+                {
+                  "kind": "dialogue",
+                  "speaker": "阿芦",
+                  "text": "那你这碗算他的账，别把碗带走。做生意归做生意，碗还是要还的。"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "command",
+          "name": "set_flag",
+          "args": [
+            "zyty_guihe_asked_aflu"
+          ]
+        },
+        {
+          "kind": "dialogue",
+          "speaker": "$MALE$",
+          "text": "多谢。"
+        }
+      ]
+    },
+    {
+      "name": "zyty_guihe_inspect_array",
+      "steps": [
+        {
+          "kind": "dialogue",
+          "speaker": "$MALE$",
+          "text": "水下四处阵眼，先断哪一处，决定谁来承担第一阵风。"
+        },
+        {
+          "kind": "branch",
+          "cases": [
+            {
+              "when": [
+                "pred",
+                "has_flag",
+                "zyty_guihe_answer_hostage"
+              ],
+              "steps": [
+                {
+                  "kind": "dialogue",
+                  "speaker": "燕孤鸿",
+                  "text": "你在汤摊说得没错。先撤渡民，我来挡住结阵的人。"
+                },
+                {
+                  "kind": "command",
+                  "name": "set_flag",
+                  "args": [
+                    "zyty_guihe_yan_support"
+                  ]
+                }
+              ]
+            },
+            {
+              "when": [
+                "pred",
+                "has_flag",
+                "zyty_guihe_answer_confident"
+              ],
+              "steps": [
+                {
+                  "kind": "dialogue",
+                  "speaker": "燕孤鸿",
+                  "text": "你既然知道他们等你，就该知道他们也在等你先碰灯。别把自信当成不用看路。"
+                }
+              ]
+            },
+            {
+              "when": [
+                "pred",
+                "has_flag",
+                "zyty_guihe_answer_soup"
+              ],
+              "steps": [
+                {
+                  "kind": "dialogue",
+                  "speaker": "燕孤鸿",
+                  "text": "你在汤摊说的话，我听见了。还有心情说笑，说明你还没把渡口的人当成数字。"
+                },
+                {
+                  "kind": "command",
+                  "name": "set_flag",
+                  "args": [
+                    "zyty_guihe_yan_trust"
+                  ]
+                }
+              ]
+            }
+          ],
+          "fallback": [
+            {
+              "kind": "dialogue",
+              "speaker": "燕孤鸿",
+              "text": "河灯阵不是为了立刻杀人，是为了逼真正的长明灯在众目睽睽下显形。你看清楚了，才有资格决定先救谁。"
+            }
+          ]
+        },
+        {
+          "kind": "command",
+          "name": "set_flag",
+          "args": [
+            "zyty_guihe_array_seen"
+          ]
+        },
+        {
+          "kind": "dialogue",
+          "speaker": "旁白",
+          "text": "你把四处阵眼的位置记在脑中。河面看似平静，栈桥下的水已经开始逆流。"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "gameId": "guihe",
+  "initialMudRoomId": "zyty_guihe_entrance",
+  "postStorySandboxMudRoomId": "free_jianghu_inn",
+  "postStorySandboxElapsedYears": 30,
+  "textPlaceholders": {
+    "MALE": "沈照夜",
+    "FEMALE": "阿青"
+  }
+}

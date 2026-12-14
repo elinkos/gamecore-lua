@@ -1,0 +1,305 @@
+-- examples/guihe/main/main.gui_script -- 归鹤渡文字 MUD 客户端（自适应布局）薄壳。
+-- 直调内核（adapters.defold.adapter），不走 HTTP/.NET。
+-- 本文件只做：Defold 生命周期、hash→动作名映射、按 PLAN §11.2 自适应渲染与命中区登记；
+-- 全部输入逻辑与状态在 input_controller.lua（纯 Lua，纯 Lua 测试覆盖，见 PLAN §7.1.1/§11.2）。
+-- 布局：头部(标题/时钟/存读档槽位) / 输出区(尾随视图) / 行动区(busy 时隐藏) /
+--       剧情提示区(分页，占行动区空间) / 状态行 / 输入行；状态行与输入行恒在底部，
+--       长对白/选择经分页钳制不会与其重叠（PLAN §11.2）。
+-- 输入：回车提交；dialogue 空行/任意内容继续；choice 序号（0..n-1）；空格翻页；
+--       点击/触摸（MOUSE_BUTTON_1，HTML5 单指触摸自动映射）点按行动/选项/提示区/
+--       存读档槽位；桌面键盘输入全部保留。
+-- 宿主命令：save <槽位> / load <槽位>（1..3）；sys.save 返回 false 时显示存档失败。
+-- 注意：窄屏（390x844 等）布局经 compute_layout 自适应；移动端真机未验证（如实声明）。
+
+local adapter = require("adapters.defold.adapter")
+local controller = require("examples.guihe.main.input_controller")
+
+local WHITE = vmath.vector4(0.88, 0.89, 0.85, 1)
+local MUTED = vmath.vector4(0.55, 0.62, 0.64, 1)
+local GOLD = vmath.vector4(0.89, 0.73, 0.43, 1)
+local GREEN = vmath.vector4(0.62, 0.80, 0.62, 1)
+local COLOR_BY_NAME = { white = WHITE, muted = MUTED, gold = GOLD, green = GREEN }
+
+local MARGIN = 24
+local SAVE_SLOTS = { "1", "2", "3" }
+
+-- 场景坐标（Defold 自底向上）中的行矩形登记：y_from_top 为「自顶部向下」的距离。
+local function rect_from_top(self, x, y_from_top, w, row_h)
+    local h = self.layout.height
+    return x, x + w, h - y_from_top - row_h, h - y_from_top
+end
+
+local function clock_line(engine)
+    local clock = engine:get_clock()
+    return string.format("江湖%d年%d月%d日 %s时  时辰序号:%d",
+        clock.year, clock.month, clock.day, clock.time_slot_name_cn, clock.absolute_slots)
+end
+
+-- Defold gui_script 回调必须是全局函数（init 曾误写为 local 导致不执行——窗口运行
+-- 才暴露的缺陷，headless 不跑 gui update，故自检未拦截；此注释留作提醒）。
+function init(self)
+    msg.post(".", "acquire_input_focus")
+    -- 命中换算参考节点（持久存在，不参与 clear_nodes）：screen_to_local 需要节点参照。
+    self.hit_ref = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(1, 1, 0))
+    gui.set_color(self.hit_ref, vmath.vector4(0, 0, 0, 0))
+    gui.set_enabled(self.hit_ref, false)
+
+    local ops = {}
+    for k, v in pairs(adapter) do ops[k] = v end
+    -- 注入场景坐标换算（PLAN §11.2 契约：screen_to_local(sx, sy) -> x, y）
+    local ref = self.hit_ref
+    -- 屏幕 → 场景坐标：按「逻辑尺寸 / 窗口尺寸」等比换算。
+    --
+    -- ⚠ 原实现用 `gui.screen_to_local(ref, ...)`，ref 是一个**没有父节点**的临时
+    --   box node。实测它的 y 换算比正确值多出 (逻辑高 - 窗口高)：
+    --   窗口 1028x749、逻辑 1280x800 时，(90,663) 被算成 759.2，正确应为 708。
+    --   后果是**所有点击的命中判定整体向上偏 ~51 px** —— 看着「[1]」点下去点空，
+    --   必须点在文字下方约 55 物理像素才中，玩家会以为按钮坏了。
+    --   改成直接用尺寸比例换算，不依赖任何节点的变换。
+    ops.screen_to_local = function(sx, sy)
+        local gw, gh = gui.get_width(), gui.get_height()
+        local ww, wh = window.get_size()
+        if ww <= 0 or wh <= 0 then return sx, sy end
+        return sx * gw / ww, sy * gh / wh
+    end
+
+    self.nodes = {}
+    self.layout = controller.compute_layout(gui.get_width(), gui.get_height())
+    print(string.format("[lua_rpg] gui size %dx%d",
+        gui.get_width(), gui.get_height()))
+    self.c = controller.new(adapter.new_session(), ops)
+    local res = self.c.engine:ensure_initial_room()
+    if not res.success then
+        self.c.status = "初始化失败: " .. tostring(res.message)
+    end
+    controller.mark_dirty(self.c)
+end
+
+local function clear_nodes(self)
+    for _, node in ipairs(self.nodes or {}) do
+        gui.delete_node(node)
+    end
+    self.nodes = {}
+end
+
+-- y 参数为「自顶部向下」的距离；节点定位换算到 Defold 自底向上坐标。
+local function add_text(self, value, x, y_from_top, size, color)
+    local node = gui.new_text_node(vmath.vector3(x, self.layout.height - y_from_top, 0),
+        tostring(value or ""))
+    gui.set_font(node, "chinese")
+    gui.set_pivot(node, gui.PIVOT_NW)
+    gui.set_color(node, color or WHITE)
+    gui.set_scale(node, vmath.vector3((size or 22) / 24))
+    self.nodes[#self.nodes + 1] = node
+    return node
+end
+
+-- 头部第三行：存/读档槽位（每个槽位独立命中区，复用宿主命令路径）。
+local function render_save_slots(self, c)
+    local layout = self.layout
+    local fs = layout.font_small
+    -- 步距按屏宽收缩：390px 窄屏下 2×(label+3 槽) 仍单行容纳（≈336px）
+    local advance = fs * (layout.narrow and 2.8 or 3.6)
+    local gap = fs * (layout.narrow and 0.8 or 1.5)
+    local x = MARGIN
+    for _, kind in ipairs({ { label = "存:", type = "save_slot", color = GOLD },
+                            { label = "读:", type = "load_slot", color = GREEN } }) do
+        add_text(self, kind.label, x, layout.slots_y, fs, kind.color)
+        x = x + advance
+        for _, slot in ipairs(SAVE_SLOTS) do
+            add_text(self, "[" .. slot .. "]", x, layout.slots_y, fs, kind.color)
+            local x0, x1, y0, y1 = rect_from_top(self, x - 4, layout.slots_y - 4,
+                advance - 8, fs + 8)
+            controller.add_tap_rect(c, { type = kind.type, slot = slot }, x0, x1, y0, y1)
+            x = x + advance
+        end
+        x = x + gap
+    end
+end
+
+-- 输出区（尾随视图）：行数由行动区/提示区占用后的剩余高度决定。
+local function render_output(self, c, top_y, max_rows)
+    if max_rows < 1 then
+        return top_y  -- 极小屏 busy 时输出区让位给剧情提示区（PLAN §11.2）
+    end
+    local rows = {}
+    for _, line in ipairs(c.engine:get_output()) do
+        for _, wrapped in ipairs(controller.wrap(line, self.layout.columns)) do
+            rows[#rows + 1] = wrapped
+        end
+    end
+    local n = math.max(0, math.min(max_rows, #rows))
+    local y = top_y
+    if #rows > n then
+        add_text(self, string.format("（已省略较早 %d 行输出）", #rows - n), MARGIN, y,
+            self.layout.font_small, MUTED)
+        y = y + self.layout.body_row_h
+        n = n - 1
+    end
+    for i = #rows - n + 1, #rows do
+        add_text(self, rows[i], MARGIN, y, self.layout.font_body, WHITE)
+        y = y + self.layout.body_row_h
+    end
+    return y
+end
+
+-- 行动区（busy 时由剧情提示区取代）：内核视图 → 行，行内可点（UI 不写规则）。
+local function render_actions(self, c, top_y, bottom_limit)
+    local layout = self.layout
+    add_text(self, "【行动】", MARGIN, top_y, layout.font_body, GOLD)
+    local y = top_y + layout.body_row_h
+    local rows = controller.build_room_action_rows(c.engine:get_room_view())
+    -- 折行；每行（含续行）登记同一 target，长名行动整块可点
+    local wrapped = {}
+    for _, row in ipairs(rows) do
+        for _, line in ipairs(controller.wrap(row.text, layout.columns)) do
+            wrapped[#wrapped + 1] = { text = line, color = row.color, target = row.target }
+        end
+    end
+    for i, row in ipairs(wrapped) do
+        if y + layout.body_row_h > bottom_limit or i > layout.actions_max then
+            if i <= #wrapped then
+                add_text(self, string.format("（其余 %d 项请用命令输入）", #wrapped - i + 1),
+                    MARGIN, y, layout.font_small, MUTED)
+            end
+            break
+        end
+        add_text(self, row.text, MARGIN, y, layout.font_body,
+            COLOR_BY_NAME[row.color] or WHITE)
+        local x0, x1, y0, y1 = rect_from_top(self, MARGIN, y,
+            layout.width - MARGIN * 2, layout.body_row_h)
+        controller.add_tap_rect(c, row.target, x0, x1, y0, y1)
+        y = y + layout.body_row_h
+    end
+    return y
+end
+
+-- 剧情提示区（分页）：整区为 prompt_area 命中区（tap=空格语义），
+-- 选项行另登记更小的 prompt_option 命中区（命中优选取更小矩形）。
+local function render_prompt(self, c, top_y, bottom_limit)
+    local layout = self.layout
+    local prompt = controller.get_prompt(c)
+    if not prompt then
+        return top_y
+    end
+    if prompt.prompt_id ~= c.last_prompt_id then
+        c.last_prompt_id = prompt.prompt_id
+        c.prompt_page = 1
+    end
+    c.per_page = layout.prompt_per_page
+
+    local content_rows = controller.build_prompt_rows(prompt)
+    local total_pages = controller.prompt_total_pages(prompt, c.per_page)
+    local page = math.min(c.prompt_page or 1, total_pages)
+    c.prompt_page = page
+
+    add_text(self, "【剧情进行中】", MARGIN, top_y, layout.font_body, GOLD)
+    local first = (page - 1) * c.per_page + 1
+    local last = math.min(first + c.per_page - 1, #content_rows)
+    local py = top_y + layout.body_row_h
+    local area_top = top_y
+    for i = first, last do
+        if py + layout.prompt_row_h > bottom_limit then break end
+        local row = content_rows[i]
+        add_text(self, row.text, MARGIN, py, layout.font_body,
+            COLOR_BY_NAME[row.color] or WHITE)
+        if row.target then
+            local x0, x1, y0, y1 = rect_from_top(self, MARGIN, py,
+                layout.width - MARGIN * 2, layout.prompt_row_h)
+            controller.add_tap_rect(c, row.target, x0, x1, y0, y1)
+        end
+        py = py + layout.prompt_row_h
+    end
+    -- 提示行恒在页尾（钳制在 bottom_limit 之内）
+    local hint
+    if total_pages > 1 then
+        hint = string.format((prompt.kind == "choice" and "输入序号回车" or "回车继续……")
+            .. "（第 %d/%d 页，空格或点按翻页）", page, total_pages)
+    elseif prompt.kind == "choice" then
+        hint = "输入序号回车，或点按选项"
+    else
+        hint = "回车继续……（点按此处亦可）"
+    end
+    local hint_y = math.min(py, bottom_limit - layout.font_small - 6)
+    add_text(self, hint, MARGIN, hint_y, layout.font_small, MUTED)
+    local x0, x1, y0, y1 = rect_from_top(self, MARGIN, area_top,
+        layout.width - MARGIN * 2, hint_y + layout.font_small + 4 - area_top)
+    controller.add_tap_rect(c, { type = "prompt_area" }, x0, x1, y0, y1)
+    return hint_y
+end
+
+local function render(self)
+    clear_nodes(self)
+    controller.clear_tap_rects(self.c)
+    local c = self.c
+    local engine = c.engine
+    local layout = self.layout
+
+    add_text(self, "归鹤渡 · lua-rpg 内核示例", MARGIN, layout.title_y,
+        layout.font_title, GOLD)
+    add_text(self, clock_line(engine), MARGIN, layout.clock_y, layout.font_clock, MUTED)
+    render_save_slots(self, c)
+
+    local bottom_limit = layout.bottom_limit
+    local prompt = controller.get_prompt(c)
+    local y
+    if prompt then
+        -- busy：行动区整体隐藏（PLAN §11.2），提示区占其空间；空间不足时输出区让位
+        local prompt_h = layout.body_row_h + layout.prompt_per_page * layout.prompt_row_h
+            + layout.prompt_row_h
+        local output_rows = math.max(0,
+            math.floor((bottom_limit - layout.content_top - prompt_h) / layout.body_row_h))
+        y = render_output(self, c, layout.content_top, output_rows)
+        render_prompt(self, c, math.max(y, layout.content_top + output_rows * layout.body_row_h),
+            bottom_limit)
+    else
+        -- 行动区行数先估后画；输出区吃剩余空间（下界 3 行）
+        local action_rows = #controller.build_room_action_rows(engine:get_room_view())
+        local action_h = math.min(action_rows + 1, layout.actions_max) * layout.body_row_h
+        local output_rows = math.max(3,
+            math.floor((bottom_limit - layout.content_top - action_h) / layout.body_row_h))
+        y = render_output(self, c, layout.content_top, output_rows)
+        render_actions(self, c, math.max(y, layout.content_top + output_rows * layout.body_row_h),
+            bottom_limit)
+    end
+
+    -- 状态与输入行（固定底部，始终可见）
+    local status_hint = c.status ~= "" and c.status
+        or (layout.narrow and "点按行动/选项/存读档，或输入命令"
+            or "输入命令：look / go east / drink drink_soup / ask ask_soup_girl / save 1 / load 1")
+    add_text(self, status_hint, MARGIN, layout.status_y, layout.font_small, MUTED)
+    add_text(self, "> " .. c.input .. "_", MARGIN, layout.input_y, layout.font_input, WHITE)
+end
+
+local ACTION_NAMES = {
+    [hash("text")] = "text",
+    [hash("backspace")] = "backspace",
+    [hash("enter")] = "enter",
+    [hash("continue")] = "continue",
+    [hash("click")] = "click",
+}
+
+function on_input(self, action_id, action)
+    local name = ACTION_NAMES[action_id]
+    if not name then
+        return false
+    end
+    if name == "click" then
+        if action.pressed then
+            return controller.handle_click(self.c, action.screen_x, action.screen_y)
+        end
+        return false
+    end
+    return controller.handle_action(self.c, name, action)
+end
+
+function update(self, dt)
+    if self.c.render_dirty then
+        self.c.render_dirty = false
+        render(self)
+    end
+end
+
+function final(self)
+    clear_nodes(self)
+end

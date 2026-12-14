@@ -1,0 +1,7 @@
+name: "main"
+embedded_instances {
+  id: "guihe"
+  data: "components {\n  id: \"selftest\"\n  component: \"/examples/guihe/main/selftest.script\"\n  position { x: 0.0 y: 0.0 z: 0.0 }\n  rotation { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\n}\ncomponents {\n  id: \"gui\"\n  component: \"/examples/guihe/main/main.gui\"\n  position { x: 0.0 y: 0.0 z: 0.0 }\n  rotation { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }\n}\n"
+  position { x: 0.0 y: 0.0 z: 0.0 }
+  rotation { x: 0.0 y: 0.0 z: 0.0 w: 1.0 }
+}

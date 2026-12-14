@@ -1,0 +1,24 @@
+key_trigger {
+  input: KEY_BACKSPACE
+  action: "backspace"
+}
+key_trigger {
+  input: KEY_ENTER
+  action: "enter"
+}
+key_trigger {
+  input: KEY_KP_ENTER
+  action: "enter"
+}
+key_trigger {
+  input: KEY_SPACE
+  action: "continue"
+}
+mouse_trigger {
+  input: MOUSE_BUTTON_1
+  action: "click"
+}
+text_trigger {
+  input: TEXT
+  action: "text"
+}

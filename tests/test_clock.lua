@@ -1,0 +1,81 @@
+-- tests/test_clock.lua -- 逻辑时钟：时辰进位、跨日/月/年、存档恢复校验。
+
+local H = require("tests.helpers")
+local clock_mod = require("kernel.clock")
+
+H.test("新时钟起始于 1年1月1日·辰时", function()
+    local clock = clock_mod.new()
+    H.eq(1, clock.year, "年")
+    H.eq(1, clock.month, "月")
+    H.eq(1, clock.day, "日")
+    H.eq(4, clock.time_slot, "辰时序号")
+    H.eq("chen", clock_mod.slot_name(clock))
+end)
+
+H.test("推进 1 时辰：辰→巳，同日", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_time_slots(clock, 1)
+    H.eq(5, clock.time_slot, "巳时序号")
+    H.eq(1, clock.day, "仍在同一天")
+end)
+
+H.test("推进 8 时辰：辰时跨入次日子时（4+8=12）", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_time_slots(clock, 8)
+    H.eq(0, clock.time_slot, "子时（12 % 12 = 0）")
+    H.eq(2, clock.day, "次日")
+    H.eq(1, clock.month, "同月")
+end)
+
+H.test("推进 12 时辰：整日进位", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_time_slots(clock, 12)
+    H.eq(4, clock.time_slot, "仍为辰时")
+    H.eq(2, clock.day, "次日")
+end)
+
+H.test("跨月与跨年进位", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_days(clock, 30) -- 整月
+    H.eq(2, clock.month, "次月")
+    H.eq(1, clock.day, "月初")
+    clock_mod.advance_days(clock, 11 * 30) -- 累计 360 天 = 一整年
+    H.eq(2, clock.year, "次年（第 31 年为 30 年偏移之外的示例）")
+    H.eq(1, clock.month, "一月")
+    H.eq(1, clock.day, "一日")
+end)
+
+H.test("elapsed_years 起点（三十年后）", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_years(clock, 30)
+    H.eq(31, clock.year, "第 31 年")
+    H.eq(clock_mod.DAYS_PER_YEAR * 30, clock_mod.total_days(clock), "总天数")
+end)
+
+H.test("绝对时辰序号与 record 往返", function()
+    local clock = clock_mod.new()
+    clock_mod.advance_time_slots(clock, 27)
+    local record = clock_mod.record(clock)
+    H.eq(7, record.time_slot, "31 % 12 = 7（未时）")
+    H.eq(3, record.day, "第三日")
+    local restored = clock_mod.from_record(record)
+    H.eq(clock_mod.absolute_slots(clock), clock_mod.absolute_slots(restored), "绝对时辰一致")
+end)
+
+H.test("from_record 非法字段拒绝（对齐 C# Restore 校验）", function()
+    H.expect_error_code("save_invalid", clock_mod.from_record, { year = 0, month = 1, day = 1, time_slot = 4 })
+    H.expect_error_code("save_invalid", clock_mod.from_record, { year = 1, month = 13, day = 1, time_slot = 4 })
+    H.expect_error_code("save_invalid", clock_mod.from_record, { year = 1, month = 1, day = 31, time_slot = 4 })
+    H.expect_error_code("save_invalid", clock_mod.from_record, { year = 1, month = 1, day = 1, time_slot = 12 })
+    H.expect_error_code("save_invalid", clock_mod.from_record, { year = 1, month = 1, day = 1, time_slot = "chen" })
+end)
+
+H.test("advance 拒绝负数与非整数", function()
+    local clock = clock_mod.new()
+    H.expect_error_code("invalid_argument", clock_mod.advance_time_slots, clock, -1)
+    H.expect_error_code("invalid_argument", clock_mod.advance_time_slots, clock, 1.5)
+    H.expect_error_code("invalid_argument", clock_mod.advance_days, clock, -2)
+    H.expect_error_code("invalid_argument", clock_mod.advance_years, clock, -1)
+end)
+
+return H

@@ -1,0 +1,19 @@
+HarmonyOS Sans Fonts
+Copyright 2021 Huawei Device Co., Ltd.
+
+HarmonyOS Sans Fonts Software is licensed under the HarmonyOS Sans Fonts
+License Agreement.
+
+The unmodified font files may be used, copied, merged, embedded, bundled,
+redistributed, and/or sold with software other than font software, subject to
+the following conditions:
+
+1. The software must prominently state that HarmonyOS Sans Fonts are used.
+2. The font files and their individual components must not be modified.
+3. The fonts must not be redistributed or sold on a stand-alone basis.
+4. The copyright notice and this license agreement must be retained in copies
+   of the font files.
+
+The font files in this directory are unmodified copies downloaded from the
+official Huawei Developer design resources page:
+https://developer.huawei.com/consumer/cn/design/resource/
