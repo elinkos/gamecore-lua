@@ -1,0 +1,194 @@
+﻿[CmdletBinding()]
+param(
+    [string]$RootDir = "",
+    [ValidateSet("all", "csharp", "lua")]
+    [string]$Core = "all",
+    [string]$Branch = "main",
+    [switch]$StoreCredential,
+    [switch]$Verify
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    throw "未找到 git 命令，请先安装 Git 并加入 PATH。"
+}
+
+function Resolve-TargetRoot([string]$ExplicitRoot) {
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitRoot)) {
+        if (-not (Test-Path -LiteralPath $ExplicitRoot)) {
+            New-Item -ItemType Directory -Path $ExplicitRoot -Force | Out-Null
+        }
+        return (Resolve-Path -LiteralPath $ExplicitRoot).Path
+    }
+
+    $scriptParent = Split-Path -Parent $PSScriptRoot
+    $repoLeaf = Split-Path -Leaf $scriptParent
+    if ((Test-Path -LiteralPath (Join-Path $scriptParent ".git")) -and
+        ($repoLeaf -in @("engine-free-core", "gamecore-csharp", "lua-rpg", "gamecore-lua"))) {
+        return (Split-Path -Parent $scriptParent)
+    }
+
+    return (Get-Location).Path
+}
+
+function Get-PlainToken([switch]$PromptIfMissing) {
+    $envToken = $env:GAMECORE_READ_TOKEN
+    if (-not [string]::IsNullOrWhiteSpace($envToken)) {
+        $trimmed = $envToken.Trim()
+        if ($trimmed -match "\s") {
+            throw "GAMECORE_READ_TOKEN 不能包含空白或换行字符。"
+        }
+        return $trimmed
+    }
+
+    if (-not $PromptIfMissing) {
+        return $null
+    }
+
+    $sec = Read-Host "请输入只读 Fine-grained Token (仅内存中读取)" -AsSecureString
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try {
+        $plain = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        if ([string]::IsNullOrWhiteSpace($plain)) {
+            throw "未提供有效的 Token。"
+        }
+        $trimmed = $plain.Trim()
+        if ($trimmed -match "\s") {
+            throw "Token 不能包含空白或换行字符。"
+        }
+        return $trimmed
+    }
+    finally {
+        [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+}
+
+function Invoke-GitWithAuth([string[]]$GitArgs, [string]$Token) {
+    $prevPrompt = $env:GIT_TERMINAL_PROMPT
+    $prevToken = $env:GAMECORE_READ_TOKEN
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($Token)) {
+            $env:GAMECORE_READ_TOKEN = $Token
+            $env:GIT_TERMINAL_PROMPT = "0"
+            $helper = 'credential.helper=!f() { test $1 = get && echo username=x-access-token && echo password=$GAMECORE_READ_TOKEN; }; f'
+            & git -c "credential.helper=" -c $helper @GitArgs
+        }
+        else {
+            & git @GitArgs
+        }
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Git 命令执行失败 (退出码 $LASTEXITCODE): git $($GitArgs -join ' ')"
+        }
+    }
+    finally {
+        $env:GIT_TERMINAL_PROMPT = $prevPrompt
+        $env:GAMECORE_READ_TOKEN = $prevToken
+    }
+}
+
+$resolvedRoot = Resolve-TargetRoot $RootDir
+$token = Get-PlainToken -PromptIfMissing:$StoreCredential
+
+if ($StoreCredential) {
+    $helperConfigured = (& git config --get credential.helper)
+    if ([string]::IsNullOrWhiteSpace($helperConfigured)) {
+        if ($IsWindows -or $env:OS -eq "Windows_NT") {
+            & git config --global credential.helper manager
+        }
+        else {
+            throw "当前系统未配置 git credential.helper，请改用环境变量 GAMECORE_READ_TOKEN。"
+        }
+    }
+
+    "protocol=https`nhost=github.com`nusername=x-access-token`npassword=$token`n`n" | & git credential approve
+    if ($LASTEXITCODE -ne 0) {
+        throw "写入 Git 凭据管理器失败 (退出码 $LASTEXITCODE)。"
+    }
+    Write-Output "[OK] 已将 github.com 只读凭据写入系统 Git Credential Manager。"
+}
+
+$targets = @()
+if ($Core -eq "all" -or $Core -eq "csharp") {
+    $targets += @{
+        Key = "csharp"
+        DefaultDir = "gamecore-csharp"
+        AltDir = "engine-free-core"
+        Url = "https://github.com/elinkos/gamecore-csharp.git"
+    }
+}
+if ($Core -eq "all" -or $Core -eq "lua") {
+    $targets += @{
+        Key = "lua"
+        DefaultDir = "gamecore-lua"
+        AltDir = "lua-rpg"
+        Url = "https://github.com/elinkos/gamecore-lua.git"
+    }
+}
+
+$syncedPaths = @{}
+
+foreach ($item in $targets) {
+    $defaultPath = Join-Path $resolvedRoot $item.DefaultDir
+    $altPath = Join-Path $resolvedRoot $item.AltDir
+    $repoPath = if (Test-Path -LiteralPath (Join-Path $altPath ".git")) {
+        $altPath
+    }
+    elseif (Test-Path -LiteralPath (Join-Path $defaultPath ".git")) {
+        $defaultPath
+    }
+    else {
+        $defaultPath
+    }
+
+    if (Test-Path -LiteralPath (Join-Path $repoPath ".git")) {
+        $dirty = & git -C $repoPath status --porcelain
+        if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
+            throw "仓库 '$repoPath' 存在未提交改动，已中止同步以避免覆盖本地修改。"
+        }
+
+        Write-Output "正在更新 $($item.Key): $repoPath ($Branch)..."
+        Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "fetch", "--prune", "origin", $Branch) -Token $token
+        $currentBranch = (& git -C $repoPath rev-parse --abbrev-ref HEAD).Trim()
+        if ($currentBranch -ne $Branch) {
+            Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "checkout", $Branch) -Token $token
+        }
+        Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "merge", "--ff-only", "origin/$Branch") -Token $token
+    }
+    else {
+        Write-Output "正在克隆 $($item.Key) 到 $repoPath..."
+        Invoke-GitWithAuth -GitArgs @("clone", "--branch", $Branch, "--single-branch", $item.Url, $repoPath) -Token $token
+    }
+
+    $sha = (& git -C $repoPath rev-parse --short HEAD).Trim()
+    Write-Output "[SYNCED] $($item.Key) -> $repoPath @ $sha"
+    $syncedPaths[$item.Key] = $repoPath
+}
+
+if ($Verify) {
+    if ($syncedPaths.ContainsKey("csharp")) {
+        $csDir = $syncedPaths["csharp"]
+        $sln = Join-Path $csDir "engine-free-core.sln"
+        if ((Test-Path -LiteralPath $sln) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+            Write-Output "验证 C# 构建 ($csDir)..."
+            & dotnet build $sln -c Release --nologo
+            if ($LASTEXITCODE -ne 0) {
+                throw "C# Release 构建验证失败。"
+            }
+        }
+    }
+
+    if ($syncedPaths.ContainsKey("lua")) {
+        $luaDir = $syncedPaths["lua"]
+        $runTestsPy = Join-Path $luaDir "scripts/run_tests.py"
+        $lupaDir = Join-Path $luaDir "tools/lupa-lua51"
+        if ((Test-Path -LiteralPath $runTestsPy) -and (Test-Path -LiteralPath $lupaDir) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+            Write-Output "验证 Lua 测试套件 ($luaDir)..."
+            & python -I $runTestsPy -q
+            if ($LASTEXITCODE -ne 0) {
+                throw "Lua 测试验证失败。"
+            }
+        }
+    }
+}
