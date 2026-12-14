@@ -39,6 +39,13 @@ local cap_world_events_resources = require("kernel.multi.world_events_resources"
 local cap_mud_world_events = require("kernel.multi.mud_world_events")
 
 local cap_battle = require("kernel.multi.battle")
+local cap_simulation = require("kernel.multi.simulation")
+local cap_status_effects = require("kernel.multi.status_effects")
+local cap_localization = require("kernel.multi.localization")
+local cap_utility_ai = require("kernel.multi.utility_ai")
+local cap_quests = require("kernel.multi.quests")
+local cap_story_quests = require("kernel.multi.story_quests")
+local cap_map_world_events = require("kernel.multi.map_world_events")
 
 local M = {}
 
@@ -136,6 +143,9 @@ local CONTENT_FILE_MAPPINGS = {
     { target = "chest", manifest_key = "chest", config_keys = { "chestFile", "chest_file" } },
     { target = "battle", manifest_key = "battle", config_keys = { "battleFile", "battle_file" } },
     { target = "time_keys", manifest_key = "time_keys", config_keys = { "timeKeysFile", "time_keys_file" } },
+    { target = "localization", manifest_key = "localization", config_keys = { "localizationFile", "localization_file" } },
+    { target = "quests", manifest_key = "quests", config_keys = { "questsFile", "quests_file" } },
+    { target = "status_effects", manifest_key = "status_effects", config_keys = { "statusEffectsFile", "status_effects_file" } },
 }
 
 function M.load_content(content_source, manifest)
@@ -257,6 +267,11 @@ local function resolve_enable_flags(options, content)
     if c.world_zones ~= nil or c.world_maps ~= nil then e.map = true end
     if c.world_events ~= nil then e.world_events = true end
     if c.battle ~= nil then e.battle = true end
+    if c.localization ~= nil then e.localization = true end
+    if c.status_effects ~= nil then e.status_effects = true end
+    if c.quests ~= nil then e.quests = true end
+    if options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then e.simulation = true end
+    if options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then e.utility_ai = true end
     if c.time_keys ~= nil or options.enable_time_keys then
         e.clock = true
         e.time_keys = true
@@ -379,6 +394,27 @@ function M.compose_capabilities(options)
     if en.chest then
         caps[#caps + 1] = cap_chest.def()
     end
+    if en.simulation then
+        local sim_opts = type(en.simulation) == "table" and en.simulation or nil
+        caps[#caps + 1] = cap_simulation.def(sim_opts)
+    end
+    if en.status_effects then
+        caps[#caps + 1] = cap_status_effects.def()
+    end
+    if en.localization then
+        local loc_opts = type(en.localization) == "table" and en.localization or nil
+        caps[#caps + 1] = cap_localization.def(loc_opts)
+    end
+    if en.utility_ai then
+        caps[#caps + 1] = cap_utility_ai.def()
+    end
+    if en.quests then
+        local allow_q_rewards = (en.rules == true)
+        if type(en.quests) == "table" and en.quests.allow_rewards ~= nil then
+            allow_q_rewards = en.quests.allow_rewards == true
+        end
+        caps[#caps + 1] = cap_quests.def{ allow_rewards = allow_q_rewards }
+    end
 
     -- Story 及其可选扩展桥
     local bridge_defs = {}
@@ -422,6 +458,14 @@ function M.compose_capabilities(options)
             kits.story_rpg_commands = rpg_kit
             merge_tables(commands, rpg_kit.commands)
             bridge_defs[#bridge_defs + 1] = cap_story_rpg_commands.def{ kit = rpg_kit }
+        end
+
+        if en.quests and (en.story_quests ~= false) then
+            local sq_kit = cap_story_quests.wire()
+            kits.story_quests = sq_kit
+            merge_tables(predicates, sq_kit.predicates)
+            merge_tables(commands, sq_kit.commands)
+            bridge_defs[#bridge_defs + 1] = cap_story_quests.def{ kit = sq_kit }
         end
 
         if type(options.predicates) == "table" then
@@ -556,6 +600,12 @@ function M.compose_capabilities(options)
         caps[#caps + 1] = cap_battle
     end
 
+    -- Map ↔ World Events 桥接（显式配置 map_world_events 或开启）
+    if en.map and en.world_events and en.map_world_events then
+        local mwe_opts = type(en.map_world_events) == "table" and en.map_world_events or nil
+        bridge_defs[#bridge_defs + 1] = cap_map_world_events.def(mwe_opts)
+    end
+
     -- 桥定义排在末端注册（capability 依赖拓扑自动排序的显式清晰序）
     for _, bdef in ipairs(bridge_defs) do
         caps[#caps + 1] = bdef
@@ -569,6 +619,98 @@ function M.compose_capabilities(options)
     end
 
     return caps, kits
+end
+
+------------------------------------------------------------------
+-- 版本化存档迁移管线（在 multi.restore 严格校验前把旧存档升级至当前格式与节版本）
+------------------------------------------------------------------
+
+local MAX_MIGRATION_HOPS = 64
+
+local function apply_step_table(steps, from_ver, arg1, arg2)
+    local step = steps[from_ver]
+    if step == nil then
+        return nil, nil
+    end
+    if type(step) == "function" then
+        return step(arg1, arg2), from_ver + 1
+    elseif type(step) == "table" and type(step.up) == "function" then
+        local to_ver = step.to_version or (from_ver + 1)
+        return step.up(arg1, arg2), to_ver
+    end
+    util.fail("invalid_argument", "迁移步骤必须是函数或 {to_version, up=fn} 表。")
+end
+
+function M.migrate_record(record, migrations)
+    if type(record) ~= "table" then
+        util.fail("save_invalid", "存档 record 必须是表，实际 " .. type(record) .. "。")
+    end
+    if migrations == nil then
+        return util.deepcopy(record)
+    end
+    if type(migrations) ~= "table" then
+        util.fail("invalid_argument", "runtime migrations 必须是表或 nil。")
+    end
+
+    local out = util.deepcopy(record)
+    local target_format_ver = migrations.target_version or 1
+
+    if type(migrations.format) == "table" then
+        local hops = 0
+        while out.version ~= target_format_ver do
+            hops = hops + 1
+            if hops > MAX_MIGRATION_HOPS then
+                util.fail("save_invalid", "存档格式迁移步数超限（疑似环路），目标版本 " .. tostring(target_format_ver) .. "。")
+            end
+            local cur_ver = out.version
+            local next_rec, to_ver = apply_step_table(migrations.format, cur_ver, out)
+            if next_rec == nil then
+                break
+            end
+            if type(next_rec) ~= "table" then
+                util.fail("save_invalid", "存档格式迁移步骤必须返回 record 表。")
+            end
+            out = next_rec
+            if out.version == nil then
+                out.version = to_ver
+            end
+            if out.version == cur_ver then
+                util.fail("save_invalid", "存档格式迁移步骤未推进版本号：" .. tostring(cur_ver))
+            end
+        end
+    end
+
+    if type(migrations.sections) == "table" and type(out.sections) == "table" then
+        local targets = migrations.section_versions or {}
+        for sec_name, steps in pairs(migrations.sections) do
+            local sec = out.sections[sec_name]
+            if type(sec) == "table" and type(steps) == "table" then
+                local sec_target = targets[sec_name] or 1
+                local hops = 0
+                while sec.version ~= sec_target do
+                    hops = hops + 1
+                    if hops > MAX_MIGRATION_HOPS then
+                        util.fail("save_invalid", string.format("节「%s」迁移步数超限。", sec_name))
+                    end
+                    local cur_sec_ver = sec.version
+                    local next_data, to_ver = apply_step_table(steps, cur_sec_ver, sec.data, out)
+                    if next_data == nil then
+                        break
+                    end
+                    if type(next_data) ~= "table" then
+                        util.fail("save_invalid", string.format("节「%s」迁移步骤必须返回 data 表。", sec_name))
+                    end
+                    sec.data = next_data
+                    sec.version = to_ver
+                    if sec.version == cur_sec_ver then
+                        util.fail("save_invalid", string.format("节「%s」迁移步骤未推进版本号。", sec_name))
+                    end
+                end
+            end
+        end
+    end
+
+    return out
 end
 
 ------------------------------------------------------------------
@@ -594,6 +736,9 @@ local RUNTIME_OPT_KEYS = {
     initial_zone_id = true,
     enable_clock = true,
     enable_time_keys = true,
+    enable_simulation = true,
+    enable_utility_ai = true,
+    migrations = true,
     world_event_story_mapping = true,
     predicates = true,
     commands = true,
@@ -672,6 +817,8 @@ function M.new_runtime(options)
             initial_zone_id = override.initial_zone_id or options.initial_zone_id,
             enable_clock = options.enable_clock,
             enable_time_keys = options.enable_time_keys,
+            enable_simulation = override.enable_simulation ~= nil and override.enable_simulation or options.enable_simulation,
+            enable_utility_ai = override.enable_utility_ai ~= nil and override.enable_utility_ai or options.enable_utility_ai,
             world_event_story_mapping = override.world_event_story_mapping or options.world_event_story_mapping,
             predicates = override.predicates or options.predicates,
             commands = override.commands or options.commands,
@@ -712,7 +859,10 @@ function M.new_runtime(options)
         override = override or {}
         local compose_opts, content = build_compose_opts(override)
         local caps = M.compose_capabilities(compose_opts)
-        local next_game = multi.restore(record, {
+        local migrations = override.migrations or options.migrations
+        local target_record = (migrations ~= nil and type(record) == "table")
+            and M.migrate_record(record, migrations) or record
+        local next_game = multi.restore(target_record, {
             game_id = override.game_id or default_game_id,
             capabilities = caps,
             content = content,

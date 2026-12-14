@@ -353,6 +353,8 @@ local files = {
     "tests/test_mud_world_events.lua",
     -- 跨引擎宿主门面 / RFC 8259 JSON / RPG 剧情命令 / 多引擎适配器套件：
     "tests/test_cross_engine_runtime.lua",
+    -- 跨品类通用模块（定步长仿真/Tag-Buff状态效果/本地化/效用AI/任务系统/地图事件桥/存档迁移）：
+    "tests/test_generic_modules.lua",
 }
 
 local load_failures = 0
