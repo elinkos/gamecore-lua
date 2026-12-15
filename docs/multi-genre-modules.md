@@ -17,7 +17,7 @@
 | `story_quests` | `kernel/multi/story_quests.lua` | 在剧情命令层联动 `quests`（`quest_accept` / `quest_advance` / `quest_complete`）与条件分支 `quest_ready("...")` |
 | `map_world_events` | `kernel/multi/map_world_events.lua` | 将地图移动等事件自动桥接至 `world_events` 并支持经 `world_events_resources` 发放奖励 |
 | `net_sync` | `kernel/multi/net_sync.lua` | 可选联网同步模块：`bind_transport` / `connect` / `send_reliable` / `send_unreliable` / `push_local_input` / `reconcile_position` / `ingest_snapshot` / `sample_entity` / `prune_entities` / `pump(dt)` + 内置测试回环桩 `new_loopback_pair` |
-| `abilities` | `kernel/multi/abilities.lua` | 类 UE GAS 技能系统：`get_attr_current` / `set_attr_base` / `add_tag` / `can_activate` / `activate` / `tick` / `cancel` / `confirm_hit`（与 `status_effects` 自动联动属性修饰与 Tag） |
+| `abilities` | `kernel/multi/abilities.lua` | 通用类 UE GAS 能力系统（默认瞬发，可配分段与充能池）：`get_attr_current` / `set_attr_base` / `add_tag` / `charges` / `restore_charges` / `can_activate` / `activate` / `tick` / `cancel` / `confirm_execution` |
 
 ---
 

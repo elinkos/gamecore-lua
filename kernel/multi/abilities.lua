@@ -1,10 +1,10 @@
--- kernel/multi/abilities.lua -- 跨品类类 UE GAS 技能、属性集与 Tag 裁决能力。
--- 支持：
---   * AttributeSet（base/current、动态 max_attr 上下限、与 status_effects 属性修饰器自动联动）
---   * Tag 激活门控、互斥阻塞（block_abilities_with_tags）与激活打断（cancel_abilities_with_tags）
---   * 原子消耗扣减 + 确定性冷却计数 + startup → active → recovery 多阶段时间轴
---   * Cue 与命中窗口事件（ability_activated / ability_phase_changed / ability_hitbox_window / ability_hit_confirmed / ability_ended / ability_cue）
---   * 完整分节存档与恢复
+-- kernel/multi/abilities.lua -- 跨品类类 UE GAS 通用技能、属性集、充能与 Tag 裁决能力。
+-- 设计原则：
+--   * 默认瞬发（startup_ticks=0, active_ticks=0, recovery_ticks=0），零动作包袱，自然契合回合/战棋/卡牌与肉鸽；
+--   * 需要前摇/执行/后摇时间轴的动作或引导技，按需声明非零分段即可进入 phased 状态机；
+--   * 支持 max_charges 充能/每战限次（cooldown_ticks > 0 自动回充，= 0 代表限次需手动 restore_charges）；
+--   * 稳态 tick(dt) 零临时表分配，跨 Lua 5.1..5.5 / LuaJIT 字典序确定性执行；
+--   * 完整分节存档与两段安全钳制恢复。
 
 local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
@@ -18,6 +18,12 @@ end
 
 local function is_finite_int(n)
     return is_finite(n) and math.floor(n) == n
+end
+
+local function clear_array(arr)
+    for i = #arr, 1, -1 do
+        arr[i] = nil
+    end
 end
 
 local function normalize_tag_list(raw, label)
@@ -127,11 +133,14 @@ local function parse_ability_catalog(raw_abilities)
             util.fail("content_invalid", "abilities 条目必须是 id -> 表。")
         end
         local cooldown_ticks = def.cooldown_ticks == nil and 0 or def.cooldown_ticks
+        local max_charges = def.max_charges == nil and 0 or def.max_charges
         local startup_ticks = def.startup_ticks == nil and 0 or def.startup_ticks
-        local active_ticks = def.active_ticks == nil and 1 or def.active_ticks
+        -- 默认 active_ticks = 0（瞬发），仅在显式配置时进入多阶段时间轴
+        local active_ticks = def.active_ticks == nil and 0 or def.active_ticks
         local recovery_ticks = def.recovery_ticks == nil and 0 or def.recovery_ticks
         for _, pair in ipairs({
             { "cooldown_ticks", cooldown_ticks },
+            { "max_charges", max_charges },
             { "startup_ticks", startup_ticks },
             { "active_ticks", active_ticks },
             { "recovery_ticks", recovery_ticks },
@@ -154,6 +163,11 @@ local function parse_ability_catalog(raw_abilities)
             end
         end
 
+        local exec_effects = def.self_effects_on_execution
+        if exec_effects == nil then
+            exec_effects = def.self_effects_on_hit
+        end
+
         out[id] = {
             id = id,
             tags = normalize_tag_list(def.tags, id .. ".tags"),
@@ -164,12 +178,13 @@ local function parse_ability_catalog(raw_abilities)
             block_abilities_with_tags = normalize_tag_list(def.block_abilities_with_tags, id .. ".block_abilities_with_tags"),
             costs = costs,
             cooldown_ticks = cooldown_ticks,
+            max_charges = max_charges,
             startup_ticks = startup_ticks,
             active_ticks = active_ticks,
             recovery_ticks = recovery_ticks,
             can_cancel_in_recovery = def.can_cancel_in_recovery ~= false,
             self_effects_on_activate = parse_effect_specs(def.self_effects_on_activate, id .. ".self_effects_on_activate"),
-            self_effects_on_hit = parse_effect_specs(def.self_effects_on_hit, id .. ".self_effects_on_hit"),
+            self_effects_on_execution = parse_effect_specs(exec_effects, id .. ".self_effects_on_execution"),
             cue_id = util.is_nonempty_string(def.cue_id) and def.cue_id or nil,
         }
     end
@@ -221,7 +236,18 @@ setup = function(ctx, opts)
     end
     sec.loose_tags = {}
     sec.cooldowns = {}
+    sec.charges = {}
+    sec.charge_cooldowns = {}
+    for id, def in pairs(catalog) do
+        if def.max_charges > 0 then
+            sec.charges[id] = def.max_charges
+        end
+    end
     sec.active = {}
+
+    -- 热路径复用缓冲：tick / cancel_by_tag 零临时表分配
+    local key_scratch = {}
+    local expired_scratch = {}
 
     local function data_tbl(st)
         return session_state.section_data(st or session, CAP_NAME)
@@ -249,8 +275,7 @@ setup = function(ctx, opts)
         return a, b
     end
 
-    local clamp_attr
-    function clamp_attr(s, spec, raw_val, is_current_eval)
+    local function clamp_attr(s, spec, raw_val, is_current_eval)
         local v = raw_val
         if spec.min ~= nil and v < spec.min then
             v = spec.min
@@ -270,7 +295,6 @@ setup = function(ctx, opts)
         return v
     end
 
-    -- 全部 base 已写入，按静态边界 + max_attr 做一遍初始钳制
     for id, spec in pairs(attr_specs) do
         sec.attr_bases[id] = clamp_attr(sec, spec, sec.attr_bases[id], false)
     end
@@ -362,7 +386,46 @@ setup = function(ctx, opts)
         if not util.is_nonempty_string(id) then
             util.fail("invalid_argument", "abilities:cooldown 需要非空 ability_id。")
         end
-        return data_tbl().cooldowns[id] or 0
+        local s = data_tbl()
+        local def = catalog[id]
+        if def ~= nil and def.max_charges > 0 then
+            return s.charge_cooldowns[id] or 0
+        end
+        return s.cooldowns[id] or 0
+    end
+
+    function handle.charges(first, second)
+        local id = arg1(first, second)
+        if not util.is_nonempty_string(id) or catalog[id] == nil then
+            util.fail("invalid_argument", "未知技能：" .. tostring(id))
+        end
+        local def = catalog[id]
+        if def.max_charges <= 0 then
+            return nil
+        end
+        return data_tbl().charges[id] or 0
+    end
+
+    function handle.restore_charges(first, second, third)
+        local id, amount = arg2(first, second, third)
+        if not util.is_nonempty_string(id) or catalog[id] == nil then
+            util.fail("invalid_argument", "未知技能：" .. tostring(id))
+        end
+        if not is_finite_int(amount) or amount < 0 then
+            util.fail("invalid_argument", "abilities:restore_charges amount 必须是非负整数。")
+        end
+        local def = catalog[id]
+        if def.max_charges <= 0 then
+            return nil
+        end
+        local s = data_tbl()
+        local cur = s.charges[id] or 0
+        local next_c = math.min(def.max_charges, cur + amount)
+        s.charges[id] = next_c
+        if next_c >= def.max_charges then
+            s.charge_cooldowns[id] = nil
+        end
+        return next_c
     end
 
     function handle.is_active(first, second)
@@ -395,7 +458,11 @@ setup = function(ctx, opts)
         if s.active[id] ~= nil then
             return { ok = false, reason = "already_active", detail = id }
         end
-        if (s.cooldowns[id] or 0) > 0 then
+        if def.max_charges > 0 then
+            if (s.charges[id] or 0) <= 0 then
+                return { ok = false, reason = "no_charges_remaining", detail = id }
+            end
+        elseif (s.cooldowns[id] or 0) > 0 then
             return { ok = false, reason = "cooldown_remaining", detail = id }
         end
 
@@ -430,13 +497,14 @@ setup = function(ctx, opts)
         return { ok = true }
     end
 
-    local function publish_cue(cue_id, ability_id, seq, trigger)
+    local function publish_cue(cue_id, ability_id, seq, trigger, target_ids)
         if cue_id ~= nil then
             session_state.publish(session, "ability_cue", {
                 cue_id = cue_id,
                 ability_id = ability_id,
                 instance_seq = seq,
                 trigger = trigger,
+                target_ids = target_ids,
             })
         end
     end
@@ -475,13 +543,19 @@ setup = function(ctx, opts)
 
     local function cancel_by_tag_list(tag_list)
         local s = data_tbl()
-        local keys = {}
-        for aid in pairs(s.active) do
-            keys[#keys + 1] = aid
+        if next(s.active) == nil then
+            return 0
         end
-        table.sort(keys)
+        clear_array(key_scratch)
+        for aid in pairs(s.active) do
+            key_scratch[#key_scratch + 1] = aid
+        end
+        if #key_scratch > 1 then
+            table.sort(key_scratch)
+        end
         local count = 0
-        for _, aid in ipairs(keys) do
+        for i = 1, #key_scratch do
+            local aid = key_scratch[i]
             local def = catalog[aid]
             if def ~= nil then
                 local hit = false
@@ -507,24 +581,29 @@ setup = function(ctx, opts)
         return cancel_by_tag_list({ tag })
     end
 
-    local function emit_hitbox_window(def, inst)
-        session_state.publish(session, "ability_hitbox_window", {
+    local function emit_execution_window(def, inst)
+        session_state.publish(session, "ability_execution_window", {
             ability_id = def.id,
             instance_seq = inst.seq,
             active_ticks = def.active_ticks,
+            target_ids = inst.target_ids,
             cue_id = def.cue_id,
         })
-        publish_cue(def.cue_id, def.id, inst.seq, "hitbox_window")
+        publish_cue(def.cue_id, def.id, inst.seq, "execution_window", inst.target_ids)
     end
 
-    function handle.activate(first, second)
-        local id = arg1(first, second)
+    function handle.activate(first, second, third)
+        local id, raw_targets = arg2(first, second, third)
+        if raw_targets ~= nil and not util.is_array(raw_targets) then
+            util.fail("invalid_argument", "abilities:activate target_ids 必须是数组或 nil。")
+        end
         local check = handle.can_activate(id)
         if not check.ok then
             return check
         end
         local s = data_tbl()
         local def = catalog[id]
+        local targets = raw_targets ~= nil and util.deepcopy(raw_targets) or {}
 
         if #def.cancel_abilities_with_tags > 0 then
             cancel_by_tag_list(def.cancel_abilities_with_tags)
@@ -532,7 +611,12 @@ setup = function(ctx, opts)
         for _, cost in ipairs(def.costs) do
             handle.modify_attr_base(cost.attr, -cost.amount)
         end
-        if def.cooldown_ticks > 0 then
+        if def.max_charges > 0 then
+            s.charges[id] = (s.charges[id] or 0) - 1
+            if def.cooldown_ticks > 0 and s.charge_cooldowns[id] == nil then
+                s.charge_cooldowns[id] = def.cooldown_ticks
+            end
+        elseif def.cooldown_ticks > 0 then
             s.cooldowns[id] = def.cooldown_ticks
         end
 
@@ -541,9 +625,13 @@ setup = function(ctx, opts)
         apply_effects(def.self_effects_on_activate)
 
         if def.startup_ticks == 0 and def.active_ticks == 0 and def.recovery_ticks == 0 then
-            publish_cue(def.cue_id, id, seq, "instant")
+            apply_effects(def.self_effects_on_execution)
             session_state.publish(session, "ability_activated", {
-                ability_id = id, instance_seq = seq, initial_phase = "active", cue_id = def.cue_id,
+                ability_id = id, instance_seq = seq, is_instant = true, initial_phase = "active", target_ids = targets, cue_id = def.cue_id,
+            })
+            publish_cue(def.cue_id, id, seq, "instant", targets)
+            session_state.publish(session, "ability_execution_confirmed", {
+                ability_id = id, instance_seq = seq, target_ids = targets,
             })
             session_state.publish(session, "ability_ended", {
                 ability_id = id, instance_seq = seq, was_canceled = false,
@@ -560,14 +648,14 @@ setup = function(ctx, opts)
             phase, ticks = "recovery", def.recovery_ticks
         end
 
-        local inst = { seq = seq, phase = phase, remaining_phase_ticks = ticks, elapsed_ticks = 0 }
+        local inst = { seq = seq, phase = phase, remaining_phase_ticks = ticks, elapsed_ticks = 0, target_ids = targets }
         s.active[id] = inst
         session_state.publish(session, "ability_activated", {
-            ability_id = id, instance_seq = seq, initial_phase = phase, cue_id = def.cue_id,
+            ability_id = id, instance_seq = seq, is_instant = false, initial_phase = phase, target_ids = targets, cue_id = def.cue_id,
         })
-        publish_cue(def.cue_id, id, seq, "activate")
+        publish_cue(def.cue_id, id, seq, "activate", targets)
         if phase == "active" then
-            emit_hitbox_window(def, inst)
+            emit_execution_window(def, inst)
         end
         return { ok = true, instance_seq = seq }
     end
@@ -581,7 +669,7 @@ setup = function(ctx, opts)
                 session_state.publish(session, "ability_phase_changed", {
                     ability_id = def.id, instance_seq = inst.seq, old_phase = old_p, new_phase = "active",
                 })
-                emit_hitbox_window(def, inst)
+                emit_execution_window(def, inst)
                 return true
             elseif def.recovery_ticks > 0 then
                 inst.phase = "recovery"
@@ -612,21 +700,73 @@ setup = function(ctx, opts)
         if dt == 0 then return 0 end
 
         local s = data_tbl()
-        for id, rem in pairs(s.cooldowns) do
-            local n = rem - dt
-            if n <= 0 then
-                s.cooldowns[id] = nil
-            else
-                s.cooldowns[id] = n
+        if next(s.cooldowns) == nil and next(s.charge_cooldowns) == nil and next(s.active) == nil then
+            return 0
+        end
+
+        if next(s.cooldowns) ~= nil then
+            clear_array(expired_scratch)
+            for id, rem in pairs(s.cooldowns) do
+                local n = rem - dt
+                if n <= 0 then
+                    expired_scratch[#expired_scratch + 1] = id
+                else
+                    s.cooldowns[id] = n
+                end
+            end
+            for i = 1, #expired_scratch do
+                s.cooldowns[expired_scratch[i]] = nil
             end
         end
 
-        local keys = {}
-        for aid in pairs(s.active) do keys[#keys + 1] = aid end
-        table.sort(keys)
+        if next(s.charge_cooldowns) ~= nil then
+            clear_array(expired_scratch)
+            for id, rem_cd in pairs(s.charge_cooldowns) do
+                local def = catalog[id]
+                local cur_c = s.charges[id] or 0
+                if def == nil or def.cooldown_ticks <= 0 or cur_c >= def.max_charges then
+                    expired_scratch[#expired_scratch + 1] = id
+                else
+                    local rem = dt
+                    local cur_cd = rem_cd
+                    while rem > 0 and cur_c < def.max_charges do
+                        if rem < cur_cd then
+                            cur_cd = cur_cd - rem
+                            rem = 0
+                        else
+                            rem = rem - cur_cd
+                            cur_c = cur_c + 1
+                            cur_cd = (cur_c < def.max_charges) and def.cooldown_ticks or 0
+                        end
+                    end
+                    s.charges[id] = cur_c
+                    if cur_c >= def.max_charges or cur_cd <= 0 then
+                        expired_scratch[#expired_scratch + 1] = id
+                    else
+                        s.charge_cooldowns[id] = cur_cd
+                    end
+                end
+            end
+            for i = 1, #expired_scratch do
+                s.charge_cooldowns[expired_scratch[i]] = nil
+            end
+        end
+
+        if next(s.active) == nil then
+            return 0
+        end
+
+        clear_array(key_scratch)
+        for aid in pairs(s.active) do
+            key_scratch[#key_scratch + 1] = aid
+        end
+        if #key_scratch > 1 then
+            table.sort(key_scratch)
+        end
 
         local completed = 0
-        for _, aid in ipairs(keys) do
+        for i = 1, #key_scratch do
+            local aid = key_scratch[i]
             local inst = s.active[aid]
             local def = catalog[aid]
             if inst ~= nil and def ~= nil then
@@ -653,24 +793,26 @@ setup = function(ctx, opts)
         return completed
     end
 
-    function handle.confirm_hit(first, second, third)
+    function handle.confirm_execution(first, second, third)
         local id, target_ids = arg2(first, second, third)
         if not util.is_nonempty_string(id) or catalog[id] == nil then
             util.fail("invalid_argument", "未知技能：" .. tostring(id))
         end
         if target_ids ~= nil and not util.is_array(target_ids) then
-            util.fail("invalid_argument", "confirm_hit target_ids 必须是数组或 nil。")
+            util.fail("invalid_argument", "confirm_execution target_ids 必须是数组或 nil。")
         end
         local def = catalog[id]
         local inst = data_tbl().active[id]
         local seq = inst and inst.seq or 0
-        apply_effects(def.self_effects_on_hit)
-        session_state.publish(session, "ability_hit_confirmed", {
+        local eff_targets = target_ids ~= nil and util.deepcopy(target_ids)
+            or (inst ~= nil and util.deepcopy(inst.target_ids) or {})
+        apply_effects(def.self_effects_on_execution)
+        session_state.publish(session, "ability_execution_confirmed", {
             ability_id = id,
             instance_seq = seq,
-            target_ids = util.deepcopy(target_ids or {}),
+            target_ids = eff_targets,
         })
-        publish_cue(def.cue_id, id, seq, "hit_confirmed")
+        publish_cue(def.cue_id, id, seq, "execution_confirmed", eff_targets)
     end
 
     function handle.save_data(first, second)
@@ -684,6 +826,8 @@ setup = function(ctx, opts)
             attr_bases = util.deepcopy(s.attr_bases),
             loose_tags = loose,
             cooldowns = util.deepcopy(s.cooldowns),
+            charges = util.deepcopy(s.charges),
+            charge_cooldowns = util.deepcopy(s.charge_cooldowns),
             active = util.deepcopy(s.active),
         }
     end
@@ -724,8 +868,24 @@ setup = function(ctx, opts)
         end
         s.cooldowns = {}
         for aid, rem in pairs(data.cooldowns) do
-            if catalog[aid] ~= nil and is_finite_int(rem) and rem > 0 then
+            local def = catalog[aid]
+            if def ~= nil and def.max_charges == 0 and is_finite_int(rem) and rem > 0 then
                 s.cooldowns[aid] = rem
+            end
+        end
+        s.charges = {}
+        s.charge_cooldowns = {}
+        for aid, def in pairs(catalog) do
+            if def.max_charges > 0 then
+                local loaded_c = type(data.charges) == "table" and data.charges[aid] or def.max_charges
+                if not is_finite_int(loaded_c) then loaded_c = def.max_charges end
+                if loaded_c < 0 then loaded_c = 0 end
+                if loaded_c > def.max_charges then loaded_c = def.max_charges end
+                s.charges[aid] = loaded_c
+                local loaded_rcd = type(data.charge_cooldowns) == "table" and data.charge_cooldowns[aid] or nil
+                if loaded_c < def.max_charges and def.cooldown_ticks > 0 and is_finite_int(loaded_rcd) and loaded_rcd > 0 then
+                    s.charge_cooldowns[aid] = loaded_rcd
+                end
             end
         end
         s.active = {}
