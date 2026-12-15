@@ -355,6 +355,8 @@ local files = {
     "tests/test_cross_engine_runtime.lua",
     -- 跨品类通用模块（定步长仿真/Tag-Buff状态效果/本地化/效用AI/任务系统/地图事件桥/存档迁移）：
     "tests/test_generic_modules.lua",
+    -- 可选实时联网同步模块（传输端口抽象/预测回执/远端快照插值/回环模拟）：
+    "tests/test_net_sync.lua",
 }
 
 local load_failures = 0

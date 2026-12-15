@@ -16,12 +16,13 @@
 | `quests` | `kernel/multi/quests.lua` | `accept(quest_id)`、`advance(quest_id, objective_id, delta)`、`complete(quest_id)`、`is_completed(quest_id)` |
 | `story_quests` | `kernel/multi/story_quests.lua` | 在剧情命令层联动 `quests`（`quest_accept` / `quest_advance` / `quest_complete`）与条件分支 `quest_ready("...")` |
 | `map_world_events` | `kernel/multi/map_world_events.lua` | 将地图移动等事件自动桥接至 `world_events` 并支持经 `world_events_resources` 发放奖励 |
+| `net_sync` | `kernel/multi/net_sync.lua` | 可选联网同步模块：`bind_transport` / `connect` / `send_reliable` / `send_unreliable` / `push_local_input` / `reconcile_position` / `ingest_snapshot` / `sample_entity` / `prune_entities` / `pump(dt)` + 内置测试回环桩 `new_loopback_pair` |
 
 ---
 
 ## 2. 四大引擎适配器与跨品类配置透传
 
-所有 4 个适配器统一通过 `kernel/multi/runtime.lua` 装载，并透传 `enable`、`simulation`、`utility_ai`、`enable_simulation`、`enable_utility_ai`、`migrations`、`extra_capabilities`：
+所有 4 个适配器统一通过 `kernel/multi/runtime.lua` 装载，并透传 `enable`、`simulation`、`utility_ai`、`net_sync`、`net_transport`、`enable_simulation`、`enable_utility_ai`、`enable_net_sync`、`migrations`、`extra_capabilities`：
 
 - **Defold（推荐多品类入口）**：`adapters/defold/multi_adapter.lua`
   - 桥接 `sys.load_resource`、`sys.get_save_file`、`sys.save` / `sys.load`（支持 `save_format = "table"` 或 `"json"`）与原生 `json`。

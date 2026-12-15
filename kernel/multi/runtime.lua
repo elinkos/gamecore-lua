@@ -46,6 +46,7 @@ local cap_utility_ai = require("kernel.multi.utility_ai")
 local cap_quests = require("kernel.multi.quests")
 local cap_story_quests = require("kernel.multi.story_quests")
 local cap_map_world_events = require("kernel.multi.map_world_events")
+local cap_net_sync = require("kernel.multi.net_sync")
 
 local M = {}
 
@@ -282,6 +283,17 @@ local function resolve_enable_flags(options, content)
     elseif options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then
         e.utility_ai = true
     end
+    local net_cfg
+    if options.net_sync ~= nil then
+        net_cfg = options.net_sync
+    else
+        net_cfg = cfg_pick(gc, "netSync", "net_sync")
+    end
+    if net_cfg ~= nil then
+        e.net_sync = net_cfg
+    elseif options.enable_net_sync or cfg_pick(gc, "enableNetSync", "enable_net_sync") or options.net_transport ~= nil then
+        e.net_sync = true
+    end
     if c.time_keys ~= nil or options.enable_time_keys then
         e.clock = true
         e.time_keys = true
@@ -417,6 +429,18 @@ function M.compose_capabilities(options)
     end
     if en.utility_ai then
         caps[#caps + 1] = cap_utility_ai.def()
+    end
+    if en.net_sync then
+        local net_opts
+        if type(en.net_sync) == "table" then
+            net_opts = util.deepcopy(en.net_sync)
+        else
+            net_opts = {}
+        end
+        if options.net_transport ~= nil and net_opts.transport == nil then
+            net_opts.transport = options.net_transport
+        end
+        caps[#caps + 1] = cap_net_sync.def(net_opts)
     end
     if en.quests then
         local allow_q_rewards = (en.rules == true)
@@ -757,6 +781,9 @@ local RUNTIME_OPT_KEYS = {
     simulation = true,
     enable_utility_ai = true,
     utility_ai = true,
+    enable_net_sync = true,
+    net_sync = true,
+    net_transport = true,
     migrations = true,
     world_event_story_mapping = true,
     predicates = true,
@@ -840,6 +867,9 @@ function M.new_runtime(options)
             simulation = opt_or(override.simulation, options.simulation),
             enable_utility_ai = opt_or(override.enable_utility_ai, options.enable_utility_ai),
             utility_ai = opt_or(override.utility_ai, options.utility_ai),
+            enable_net_sync = opt_or(override.enable_net_sync, options.enable_net_sync),
+            net_sync = opt_or(override.net_sync, options.net_sync),
+            net_transport = opt_or(override.net_transport, options.net_transport),
             world_event_story_mapping = override.world_event_story_mapping or options.world_event_story_mapping,
             predicates = override.predicates or options.predicates,
             commands = override.commands or options.commands,
