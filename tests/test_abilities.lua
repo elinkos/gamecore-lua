@@ -203,3 +203,199 @@ H.test("[abilities] 通用 GAS 全链路：默认瞬发、限次充能回充、T
     H.eq(1, r_ab:charges("encounter_ult"))
     H.eq(35, r_ab:get_attr_current("attack"))
 end)
+
+H.test("abilities & status_effects: 层级父子 Tag 前缀匹配与兄弟引用计数", function()
+    local headless = require("adapters.headless.adapter")
+    local json = require("kernel.multi.json")
+
+    local files = {
+        ["game-config.json"] = json.encode({
+            version = 1,
+            gameId = "hier_tags",
+            statusEffectsFile = "fx.json",
+            abilitiesFile = "abilities.json",
+        }),
+        ["fx.json"] = json.encode({
+            burn = { tags = { "state.debuff.burn" }, stack_policy = "refresh" },
+            poison = { tags = { "state.debuff.poison" }, stack_policy = "refresh" },
+        }),
+        ["abilities.json"] = json.encode({
+            attributes = {},
+            abilities = {
+                heavy_combo = {
+                    tags = { "ability.attack.melee" },
+                    activation_owned_tags = { "state.combat.channel" },
+                    block_abilities_with_tags = { "ability.attack" },
+                    startup_ticks = 3,
+                },
+                light_jab = {
+                    tags = { "ability.attack.light" },
+                },
+                cast_shield = {
+                    tags = { "ability.defense" },
+                    activation_blocked_tags = { "state.combat" },
+                },
+            },
+        }),
+    }
+
+    local rt = headless.new_runtime({ files = files, manifest = { game_config = "game-config.json" } })
+    rt:new_game()
+    local fx = rt:capability("status_effects")
+    local ab = rt:capability("abilities")
+
+    -- 状态效果层级 Tag 与兄弟计数隔离
+    fx:apply("burn", 5)
+    fx:apply("poison", 5)
+    H.truthy(fx:has_tag("state"))
+    H.truthy(fx:has_tag("state.debuff"))
+    H.truthy(fx:has_tag("state.debuff.burn"))
+    H.truthy(ab:has_tag("state.debuff"))
+
+    H.truthy(fx:remove("burn"))
+    H.falsy(fx:has_tag("state.debuff.burn"))
+    H.truthy(fx:has_tag("state.debuff"))
+
+    local cleared = fx:clear_tag("state.debuff")
+    H.eq(1, #cleared)
+    H.eq("poison", cleared[1])
+    H.falsy(fx:has_tag("state.debuff"))
+    H.falsy(fx:has_tag("state"))
+
+    -- 技能松散 Tag 引用计数（移除未直接挂载的父级 Tag 不破坏子 Tag）
+    H.truthy(ab:add_tag("state.cc.stun"))
+    H.truthy(ab:add_tag("state.cc.silence"))
+    H.falsy(ab:remove_tag("state.cc"))
+    H.truthy(ab:has_tag("state.cc"))
+    H.truthy(ab:remove_tag("state.cc.stun"))
+    H.truthy(ab:has_tag("state.cc"))
+    H.truthy(ab:remove_tag("state.cc.silence"))
+    H.falsy(ab:has_tag("state.cc"))
+    H.falsy(ab:has_tag("state"))
+
+    -- 运行中技能 activation_owned_tags + 父前缀阻塞 + 取消子技能 + 存读档保持计数
+    H.truthy(ab:activate("heavy_combo").ok)
+    H.truthy(ab:has_tag("state.combat"))
+    local blk_l = ab:activate("light_jab")
+    H.falsy(blk_l.ok)
+    H.eq("blocked_by_tag", blk_l.reason)
+    H.eq("ability.attack", blk_l.detail)
+
+    local blk_s = ab:activate("cast_shield")
+    H.falsy(blk_s.ok)
+    H.eq("blocked_by_tag", blk_s.reason)
+    H.eq("state.combat", blk_s.detail)
+
+    local rec = rt:save_record()
+    local restored = rt:restore(rec)
+    local r_ab = restored:capability("abilities")
+    H.truthy(r_ab:has_tag("state.combat"))
+    H.eq(1, r_ab:cancel_by_tag("ability.attack"))
+    H.falsy(r_ab:has_tag("state.combat"))
+    H.truthy(r_ab:activate("light_jab").ok)
+end)
+
+H.test("abilities & status_effects: 周期性 DoT/HoT 跨模块联动、结转、钳制与存读档", function()
+    local headless = require("adapters.headless.adapter")
+    local json = require("kernel.multi.json")
+
+    local periodic_events = {}
+    local files = {
+        ["game-config.json"] = json.encode({
+            version = 1,
+            gameId = "periodic_dot_hot",
+            statusEffectsFile = "fx.json",
+            abilitiesFile = "abilities.json",
+        }),
+        ["fx.json"] = json.encode({
+            burn_dot = {
+                tags = { "state.debuff.burn" },
+                stack_policy = "stack",
+                max_stacks = 3,
+                period_ticks = 2,
+                periodic_attr = "hp",
+                periodic_delta = -5,
+                trigger_on_apply = true,
+                scale_by_stacks = true,
+            },
+            fixed_regen = {
+                tags = { "state.buff.hot" },
+                stack_policy = "stack",
+                max_stacks = 2,
+                period_ticks = 3,
+                periodic_attr = "hp",
+                periodic_delta = 6,
+                trigger_on_apply = false,
+                scale_by_stacks = false,
+            },
+        }),
+        ["abilities.json"] = json.encode({
+            attributes = {
+                max_hp = { base = 100, min = 1 },
+                hp = { base = 95, min = 0, max_attr = "max_hp" },
+            },
+            abilities = {},
+        }),
+    }
+
+    local rt = headless.new_runtime({
+        files = files,
+        manifest = { game_config = "game-config.json" },
+        listeners = {
+            function(ev, p)
+                if ev == "ability_periodic_applied" then
+                    periodic_events[#periodic_events + 1] = p
+                end
+            end,
+        },
+    })
+    rt:new_game()
+    local fx = rt:capability("status_effects")
+    local ab = rt:capability("abilities")
+
+    -- 1. 挂上即触 (-5 => 90)
+    fx:apply("burn_dot", 5)
+    H.eq(90, ab:get_attr_base("hp"))
+    H.eq(1, #periodic_events)
+    H.eq(-5, periodic_events[1].applied_delta)
+
+    fx:apply("burn_dot", 5)
+    fx:apply("fixed_regen", 7)
+    fx:apply("fixed_regen", 7)
+    H.eq(2, fx:stacks("fixed_regen"))
+
+    -- 2. 推进 3 tick：burn 触发 -10 (余 1 tick 结转)，regen 触发 +6 => 86
+    fx:tick(3)
+    H.eq(86, ab:get_attr_base("hp"))
+
+    -- 3. 存读档恢复后再推进 3 tick：burn 在余 2 tick 内仅再触发 1 次(-10 => 76)后过期，regen 触发 +6 => 82
+    local rec = rt:save_record()
+    periodic_events = {}
+    local restored = rt:restore(rec)
+    local r_fx = restored:capability("status_effects")
+    local r_ab = restored:capability("abilities")
+    H.eq(86, r_ab:get_attr_base("hp"))
+
+    local expired = r_fx:tick(3)
+    H.eq(1, #expired)
+    H.eq("burn_dot", expired[1])
+    H.eq(82, r_ab:get_attr_base("hp"))
+    H.eq(2, #periodic_events)
+
+    -- 4. 上下限钳制与 applied_delta 校验
+    r_ab:set_attr_base("hp", 98)
+    r_fx:tick(3)
+    r_fx:apply("fixed_regen", 4)
+    periodic_events = {}
+    r_fx:tick(3)
+    H.eq(100, r_ab:get_attr_base("hp"))
+    H.eq(1, #periodic_events)
+    H.eq(2, periodic_events[1].applied_delta)
+
+    r_ab:set_attr_base("hp", 3)
+    periodic_events = {}
+    r_fx:apply("burn_dot", 2)
+    H.eq(0, r_ab:get_attr_base("hp"))
+    H.eq(1, #periodic_events)
+    H.eq(-3, periodic_events[1].applied_delta)
+end)

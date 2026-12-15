@@ -10,14 +10,14 @@
 | 模块名（Capability ID） | 对应文件 | 核心常用方法 |
 | :--- | :--- | :--- |
 | `simulation` | `kernel/multi/simulation.lua` | `schedule_after(id, delay_ticks, prio)`、`schedule_every(id, delay_ticks, interval_ticks, prio)`、`cancel(id)`、`step(dt)` → `{ executed_ticks, tick, clamped, fired_tasks }`、`set_time_scale(scale)`、`set_paused(bool)`、`snapshot()` |
-| `status_effects` | `kernel/multi/status_effects.lua` | `apply(effect_id, duration_ticks)`、`remove(effect_id)`、`clear_tag(tag)`、`tick(delta_ticks)`、`has(effect_id)`、`has_tag(tag)`、`stacks(effect_id)`、`evaluate_stat(base_value, stat_id)` |
+| `status_effects` | `kernel/multi/status_effects.lua` | `apply(effect_id, duration_ticks)`、`remove(effect_id)`、`clear_tag(tag)`、`tick(delta_ticks)`（支持周期 DoT/HoT 触发）、`has(effect_id)`、`has_tag(tag)`（O(1) 层级父子 Tag）、`stacks(effect_id)`、`evaluate_stat(base_value, stat_id)` |
 | `localization` | `kernel/multi/localization.lua` | `set_locale(locale)`、`locale()`、`t(key, args)`（支持回退链与 `{key}`/`$key$` 插值） |
 | `utility_ai` | `kernel/multi/utility_ai.lua` | `decide(candidates, context)`、`evaluate(candidates, context)`（确定性乘积打分，同分按 `id` 字典序破平） |
 | `quests` | `kernel/multi/quests.lua` | `accept(quest_id)`、`advance(quest_id, objective_id, delta)`、`complete(quest_id)`、`is_completed(quest_id)` |
 | `story_quests` | `kernel/multi/story_quests.lua` | 在剧情命令层联动 `quests`（`quest_accept` / `quest_advance` / `quest_complete`）与条件分支 `quest_ready("...")` |
 | `map_world_events` | `kernel/multi/map_world_events.lua` | 将地图移动等事件自动桥接至 `world_events` 并支持经 `world_events_resources` 发放奖励 |
 | `net_sync` | `kernel/multi/net_sync.lua` | 可选联网同步模块：`bind_transport` / `connect` / `send_reliable` / `send_unreliable` / `push_local_input` / `reconcile_position` / `ingest_snapshot` / `sample_entity` / `prune_entities` / `pump(dt)` + 内置测试回环桩 `new_loopback_pair` |
-| `abilities` | `kernel/multi/abilities.lua` | 通用类 UE GAS 能力系统（默认瞬发，可配分段与充能池）：`get_attr_current` / `set_attr_base` / `add_tag` / `charges` / `restore_charges` / `can_activate` / `activate` / `tick` / `cancel` / `confirm_execution` |
+| `abilities` | `kernel/multi/abilities.lua` | 通用类 UE GAS 能力系统（默认瞬发，可配分段、充能池、O(1) 层级 Tag 与周期 DoT/HoT 联动）：`get_attr_current` / `set_attr_base` / `add_tag` / `charges` / `restore_charges` / `can_activate` / `activate` / `tick` / `cancel` / `confirm_execution` |
 
 ---
 

@@ -8,7 +8,17 @@ local session_state = require("kernel.multi.session_state")
 local CAP_NAME = "status_effects"
 local POLICIES = { refresh = true, replace = true, stack = true }
 local OPS = { flat = true, percent_add = true, mult = true, override = true }
-local DEF_KEYS = { tags = true, stack_policy = true, max_stacks = true, modifiers = true }
+local DEF_KEYS = {
+    tags = true,
+    stack_policy = true,
+    max_stacks = true,
+    modifiers = true,
+    period_ticks = true,
+    periodic_attr = true,
+    periodic_delta = true,
+    trigger_on_apply = true,
+    scale_by_stacks = true,
+}
 local MOD_KEYS = { stat = true, op = true, value = true }
 
 local setup
@@ -20,6 +30,49 @@ end
 
 local function is_finite_int(n)
     return is_finite(n) and math.floor(n) == n
+end
+
+local function clear_array(arr)
+    for i = #arr, 1, -1 do
+        arr[i] = nil
+    end
+end
+
+local function expand_single_tag(tag, dest, seen)
+    local idx = 1
+    while true do
+        local sep = string.find(tag, ".", idx, true)
+        local prefix = sep and string.sub(tag, 1, sep - 1) or tag
+        if #prefix > 0 and not seen[prefix] then
+            seen[prefix] = true
+            dest[#dest + 1] = prefix
+        end
+        if not sep then
+            break
+        end
+        idx = sep + 1
+    end
+end
+
+local function inc_tag_counts(counts, expanded)
+    for i = 1, #expanded do
+        local t = expanded[i]
+        counts[t] = (counts[t] or 0) + 1
+    end
+end
+
+local function dec_tag_counts(counts, expanded)
+    for i = 1, #expanded do
+        local t = expanded[i]
+        local n = counts[t]
+        if n ~= nil then
+            if n <= 1 then
+                counts[t] = nil
+            else
+                counts[t] = n - 1
+            end
+        end
+    end
 end
 
 local function load_catalog(raw)
@@ -48,6 +101,8 @@ local function load_catalog(raw)
             util.fail("content_invalid", string.format("status_effects[%s].max_stacks 必须是 ≥1 整数。", id))
         end
         local tags = {}
+        local raw_seen = {}
+        local expanded_tags = {}
         local tag_set = {}
         if def.tags ~= nil then
             if not util.is_array(def.tags) then
@@ -57,11 +112,33 @@ local function load_catalog(raw)
                 if not util.is_nonempty_string(tag) then
                     util.fail("content_invalid", string.format("status_effects[%s].tags[%d] 必须是非空字符串。", id, i))
                 end
-                if not tag_set[tag] then
-                    tag_set[tag] = true
+                if not raw_seen[tag] then
+                    raw_seen[tag] = true
                     tags[#tags + 1] = tag
                 end
+                expand_single_tag(tag, expanded_tags, tag_set)
             end
+        end
+        local period_ticks = def.period_ticks == nil and 0 or def.period_ticks
+        if not is_finite_int(period_ticks) or period_ticks < 0 then
+            util.fail("content_invalid", string.format("status_effects[%s].period_ticks 必须是非负整数。", id))
+        end
+        if def.trigger_on_apply ~= nil and type(def.trigger_on_apply) ~= "boolean" then
+            util.fail("content_invalid", string.format("status_effects[%s].trigger_on_apply 必须是布尔值。", id))
+        end
+        if def.scale_by_stacks ~= nil and type(def.scale_by_stacks) ~= "boolean" then
+            util.fail("content_invalid", string.format("status_effects[%s].scale_by_stacks 必须是布尔值。", id))
+        end
+        local periodic_attr = nil
+        local periodic_delta = 0
+        local trigger_on_apply = def.trigger_on_apply == true
+        local scale_by_stacks = def.scale_by_stacks ~= false
+        if period_ticks > 0 then
+            if not util.is_nonempty_string(def.periodic_attr) or not is_finite(def.periodic_delta) then
+                util.fail("content_invalid", string.format("status_effects[%s] period_ticks > 0 时需要 periodic_attr 与有限 periodic_delta。", id))
+            end
+            periodic_attr = def.periodic_attr
+            periodic_delta = def.periodic_delta
         end
         local mods = {}
         if def.modifiers ~= nil then
@@ -86,10 +163,16 @@ local function load_catalog(raw)
         catalog[id] = {
             id = id,
             tags = tags,
+            expanded_tags = expanded_tags,
             tag_set = tag_set,
             stack_policy = policy,
             max_stacks = max_stacks,
             modifiers = mods,
+            period_ticks = period_ticks,
+            periodic_attr = periodic_attr,
+            periodic_delta = periodic_delta,
+            trigger_on_apply = trigger_on_apply,
+            scale_by_stacks = scale_by_stacks,
         }
     end
     return catalog
@@ -118,9 +201,36 @@ setup = function(ctx)
     for k in pairs(sec) do sec[k] = nil end
     sec.next_seq = 1
     sec.active = {}
+    sec.tag_counts = {}
+    sec.periodic_count = 0
+
+    local periodic_scratch = {}
 
     local function data_tbl(st)
         return session_state.section_data(st or session, CAP_NAME)
+    end
+
+    local function on_effect_deactivated(s, eff)
+        local def = catalog[eff.id]
+        if def then
+            dec_tag_counts(s.tag_counts, def.expanded_tags)
+            if def.period_ticks > 0 and s.periodic_count > 0 then
+                s.periodic_count = s.periodic_count - 1
+            end
+        end
+    end
+
+    local function emit_periodic(def, eff)
+        if def.period_ticks <= 0 then
+            return
+        end
+        local total_delta = def.scale_by_stacks and (def.periodic_delta * eff.stacks) or def.periodic_delta
+        session_state.publish(session, "status_effect_periodic", {
+            effect_id = eff.id,
+            attr = def.periodic_attr,
+            delta = total_delta,
+            stacks = eff.stacks,
+        })
     end
 
     local handle = {}
@@ -146,6 +256,7 @@ setup = function(ctx)
         local existing = s.active[effect_id]
 
         if existing then
+            local should_fire_initial = false
             if def.stack_policy == "refresh" then
                 existing.permanent = existing.permanent and is_perm
                 existing.remaining = existing.permanent and 0 or math.max(existing.remaining, rem)
@@ -155,30 +266,50 @@ setup = function(ctx)
                 existing.remaining = rem
                 existing.seq = s.next_seq
                 s.next_seq = s.next_seq + 1
+                existing.next_period_ticks = def.period_ticks
+                should_fire_initial = (def.period_ticks > 0 and def.trigger_on_apply)
             elseif def.stack_policy == "stack" then
                 existing.stacks = math.min(def.max_stacks, existing.stacks + 1)
                 existing.permanent = existing.permanent and is_perm
                 existing.remaining = existing.permanent and 0 or math.max(existing.remaining, rem)
             end
-        else
-            s.active[effect_id] = {
-                id = effect_id,
-                stacks = 1,
-                remaining = rem,
-                permanent = is_perm,
-                seq = s.next_seq,
-            }
-            s.next_seq = s.next_seq + 1
+            session_state.publish(session, "status_effect_applied", {
+                effect_id = effect_id,
+                stacks = existing.stacks,
+                remaining = existing.remaining,
+                permanent = existing.permanent,
+            })
+            if should_fire_initial then
+                emit_periodic(def, existing)
+            end
+            return existing.stacks
         end
 
-        local cur = s.active[effect_id]
+        local created = {
+            id = effect_id,
+            stacks = 1,
+            remaining = rem,
+            permanent = is_perm,
+            seq = s.next_seq,
+            next_period_ticks = def.period_ticks,
+        }
+        s.active[effect_id] = created
+        s.next_seq = s.next_seq + 1
+        inc_tag_counts(s.tag_counts, def.expanded_tags)
+        if def.period_ticks > 0 then
+            s.periodic_count = s.periodic_count + 1
+        end
+
         session_state.publish(session, "status_effect_applied", {
             effect_id = effect_id,
-            stacks = cur.stacks,
-            remaining = cur.remaining,
-            permanent = cur.permanent,
+            stacks = created.stacks,
+            remaining = created.remaining,
+            permanent = created.permanent,
         })
-        return cur.stacks
+        if def.period_ticks > 0 and def.trigger_on_apply then
+            emit_periodic(def, created)
+        end
+        return created.stacks
     end
 
     function handle.remove(first, second)
@@ -187,10 +318,12 @@ setup = function(ctx)
             util.fail("invalid_argument", "status_effects:remove 需要非空字符串 effect_id。")
         end
         local s = data_tbl()
-        if s.active[effect_id] == nil then
+        local removed = s.active[effect_id]
+        if removed == nil then
             return false
         end
         s.active[effect_id] = nil
+        on_effect_deactivated(s, removed)
         session_state.publish(session, "status_effect_removed", { effect_id = effect_id })
         return true
     end
@@ -201,6 +334,9 @@ setup = function(ctx)
             util.fail("invalid_argument", "status_effects:clear_tag 需要非空字符串 tag。")
         end
         local s = data_tbl()
+        if (s.tag_counts[tag] or 0) <= 0 then
+            return {}
+        end
         local removed = {}
         for id in pairs(s.active) do
             local def = catalog[id]
@@ -210,8 +346,12 @@ setup = function(ctx)
         end
         table.sort(removed)
         for _, id in ipairs(removed) do
-            s.active[id] = nil
-            session_state.publish(session, "status_effect_removed", { effect_id = id, tag = tag })
+            local eff = s.active[id]
+            if eff then
+                s.active[id] = nil
+                on_effect_deactivated(s, eff)
+                session_state.publish(session, "status_effect_removed", { effect_id = id, tag = tag })
+            end
         end
         return removed
     end
@@ -223,7 +363,38 @@ setup = function(ctx)
             util.fail("invalid_argument", "status_effects:tick 需要非负整数。")
         end
         local s = data_tbl()
-        if delta == 0 then return {} end
+        if delta == 0 or next(s.active) == nil then return {} end
+
+        if s.periodic_count > 0 then
+            clear_array(periodic_scratch)
+            for _, eff in pairs(s.active) do
+                local def = catalog[eff.id]
+                if def and def.period_ticks > 0 then
+                    periodic_scratch[#periodic_scratch + 1] = eff
+                end
+            end
+            if #periodic_scratch > 1 then
+                table.sort(periodic_scratch, function(a, b)
+                    if a.seq ~= b.seq then return a.seq < b.seq end
+                    return a.id < b.id
+                end)
+            end
+            for i = 1, #periodic_scratch do
+                local eff = periodic_scratch[i]
+                local def = catalog[eff.id]
+                local period = def.period_ticks
+                local rem = eff.permanent and delta or math.min(delta, eff.remaining)
+                while rem > 0 and rem >= eff.next_period_ticks do
+                    rem = rem - eff.next_period_ticks
+                    eff.next_period_ticks = period
+                    emit_periodic(def, eff)
+                end
+                if rem > 0 then
+                    eff.next_period_ticks = eff.next_period_ticks - rem
+                end
+            end
+        end
+
         local expired = {}
         for id, eff in pairs(s.active) do
             if not eff.permanent then
@@ -235,8 +406,12 @@ setup = function(ctx)
         end
         table.sort(expired)
         for _, id in ipairs(expired) do
-            s.active[id] = nil
-            session_state.publish(session, "status_effect_expired", { effect_id = id })
+            local eff = s.active[id]
+            if eff then
+                s.active[id] = nil
+                on_effect_deactivated(s, eff)
+                session_state.publish(session, "status_effect_expired", { effect_id = id })
+            end
         end
         return expired
     end
@@ -254,14 +429,7 @@ setup = function(ctx)
         if not util.is_nonempty_string(tag) then
             util.fail("invalid_argument", "status_effects:has_tag 需要非空字符串。")
         end
-        local s = data_tbl()
-        for id in pairs(s.active) do
-            local def = catalog[id]
-            if def and def.tag_set[tag] then
-                return true
-            end
-        end
-        return false
+        return (data_tbl().tag_counts[tag] or 0) > 0
     end
 
     function handle.stacks(first, second)
@@ -344,13 +512,18 @@ setup = function(ctx)
         local s = data_tbl(st)
         local items = {}
         for _, eff in pairs(s.active) do
-            items[#items + 1] = {
+            local def = catalog[eff.id]
+            local rec = {
                 id = eff.id,
                 stacks = eff.stacks,
                 remaining = eff.remaining,
                 permanent = eff.permanent,
                 seq = eff.seq,
             }
+            if def and def.period_ticks > 0 then
+                rec.next_period_ticks = eff.next_period_ticks
+            end
+            items[#items + 1] = rec
         end
         table.sort(items, function(a, b)
             if a.seq ~= b.seq then return a.seq < b.seq end
@@ -397,6 +570,9 @@ setup = function(ctx)
             if not item.permanent and (not is_finite_int(item.remaining) or item.remaining < 1) then
                 return string.format("status_effects.active[%d].remaining 必须是 ≥1 整数。", i)
             end
+            if item.next_period_ticks ~= nil and (not is_finite_int(item.next_period_ticks) or item.next_period_ticks < 0) then
+                return string.format("status_effects.active[%d].next_period_ticks 必须是非负整数。", i)
+            end
         end
         return nil
     end
@@ -411,18 +587,35 @@ setup = function(ctx)
         local s = data_tbl(st)
         for k in pairs(s) do s[k] = nil end
         local active = {}
+        local tag_counts = {}
+        local p_count = 0
         local max_seq = 0
         for _, item in ipairs(data.active) do
+            local def = catalog[item.id]
+            local next_p = 0
+            if def.period_ticks > 0 then
+                local loaded_p = item.next_period_ticks
+                if loaded_p == nil or loaded_p <= 0 then
+                    next_p = def.period_ticks
+                else
+                    next_p = math.min(def.period_ticks, loaded_p)
+                end
+                p_count = p_count + 1
+            end
             active[item.id] = {
                 id = item.id,
                 stacks = item.stacks,
                 remaining = item.permanent and 0 or item.remaining,
                 permanent = item.permanent,
                 seq = item.seq,
+                next_period_ticks = next_p,
             }
+            inc_tag_counts(tag_counts, def.expanded_tags)
             if item.seq > max_seq then max_seq = item.seq end
         end
         s.active = active
+        s.tag_counts = tag_counts
+        s.periodic_count = p_count
         s.next_seq = math.max(data.next_seq, max_seq + 1)
     end
 

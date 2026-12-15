@@ -26,6 +26,52 @@ local function clear_array(arr)
     end
 end
 
+local function expand_single_tag(tag, dest, seen)
+    local idx = 1
+    while true do
+        local sep = string.find(tag, ".", idx, true)
+        local prefix = sep and string.sub(tag, 1, sep - 1) or tag
+        if #prefix > 0 and not seen[prefix] then
+            seen[prefix] = true
+            dest[#dest + 1] = prefix
+        end
+        if not sep then
+            break
+        end
+        idx = sep + 1
+    end
+end
+
+local function expand_tag_list(raw_list)
+    local expanded = {}
+    local tag_set = {}
+    for i = 1, #raw_list do
+        expand_single_tag(raw_list[i], expanded, tag_set)
+    end
+    return expanded, tag_set
+end
+
+local function inc_tag_counts(counts, expanded)
+    for i = 1, #expanded do
+        local t = expanded[i]
+        counts[t] = (counts[t] or 0) + 1
+    end
+end
+
+local function dec_tag_counts(counts, expanded)
+    for i = 1, #expanded do
+        local t = expanded[i]
+        local n = counts[t]
+        if n ~= nil then
+            if n <= 1 then
+                counts[t] = nil
+            else
+                counts[t] = n - 1
+            end
+        end
+    end
+end
+
 local function normalize_tag_list(raw, label)
     if raw == nil then
         return {}
@@ -45,15 +91,6 @@ local function normalize_tag_list(raw, label)
         end
     end
     return out
-end
-
-local function contains_tag(list, needle)
-    for i = 1, #list do
-        if list[i] == needle then
-            return true
-        end
-    end
-    return false
 end
 
 local function parse_attributes(raw_attrs)
@@ -168,12 +205,19 @@ local function parse_ability_catalog(raw_abilities)
             exec_effects = def.self_effects_on_hit
         end
 
+        local norm_tags = normalize_tag_list(def.tags, id .. ".tags")
+        local _, tag_set = expand_tag_list(norm_tags)
+        local owned_tags = normalize_tag_list(def.activation_owned_tags, id .. ".activation_owned_tags")
+        local expanded_owned_tags = expand_tag_list(owned_tags)
+
         out[id] = {
             id = id,
-            tags = normalize_tag_list(def.tags, id .. ".tags"),
+            tags = norm_tags,
+            tag_set = tag_set,
             activation_required_tags = normalize_tag_list(def.activation_required_tags, id .. ".activation_required_tags"),
             activation_blocked_tags = normalize_tag_list(def.activation_blocked_tags, id .. ".activation_blocked_tags"),
-            activation_owned_tags = normalize_tag_list(def.activation_owned_tags, id .. ".activation_owned_tags"),
+            activation_owned_tags = owned_tags,
+            expanded_owned_tags = expanded_owned_tags,
             cancel_abilities_with_tags = normalize_tag_list(def.cancel_abilities_with_tags, id .. ".cancel_abilities_with_tags"),
             block_abilities_with_tags = normalize_tag_list(def.block_abilities_with_tags, id .. ".block_abilities_with_tags"),
             costs = costs,
@@ -235,6 +279,8 @@ setup = function(ctx, opts)
         sec.attr_bases[id] = sp.base
     end
     sec.loose_tags = {}
+    sec.loose_tag_counts = {}
+    sec.owned_tag_counts = {}
     sec.cooldowns = {}
     sec.charges = {}
     sec.charge_cooldowns = {}
@@ -245,12 +291,32 @@ setup = function(ctx, opts)
     end
     sec.active = {}
 
-    -- 热路径复用缓冲：tick / cancel_by_tag 零临时表分配
+    -- 热路径复用缓冲：tick / cancel_by_tag / tag 维护零临时表分配
     local key_scratch = {}
     local expired_scratch = {}
+    local tag_scratch = {}
+    local tag_seen_scratch = {}
+
+    local function expand_single_into_scratch(tag)
+        clear_array(tag_scratch)
+        for k in pairs(tag_seen_scratch) do
+            tag_seen_scratch[k] = nil
+        end
+        expand_single_tag(tag, tag_scratch, tag_seen_scratch)
+    end
 
     local function data_tbl(st)
         return session_state.section_data(st or session, CAP_NAME)
+    end
+
+    local function add_loose_tag_internal(s, tag)
+        if s.loose_tags[tag] == true then
+            return false
+        end
+        s.loose_tags[tag] = true
+        expand_single_into_scratch(tag)
+        inc_tag_counts(s.loose_tag_counts, tag_scratch)
+        return true
     end
 
     local function resolve_status_effects()
@@ -342,10 +408,7 @@ setup = function(ctx, opts)
         if not util.is_nonempty_string(tag) then
             util.fail("invalid_argument", "abilities:add_tag 需要非空 tag。")
         end
-        local s = data_tbl()
-        local existed = s.loose_tags[tag] == true
-        s.loose_tags[tag] = true
-        return not existed
+        return add_loose_tag_internal(data_tbl(), tag)
     end
 
     function handle.remove_tag(first, second)
@@ -354,9 +417,13 @@ setup = function(ctx, opts)
             util.fail("invalid_argument", "abilities:remove_tag 需要非空 tag。")
         end
         local s = data_tbl()
-        local existed = s.loose_tags[tag] == true
+        if s.loose_tags[tag] ~= true then
+            return false
+        end
         s.loose_tags[tag] = nil
-        return existed
+        expand_single_into_scratch(tag)
+        dec_tag_counts(s.loose_tag_counts, tag_scratch)
+        return true
     end
 
     function handle.has_tag(first, second)
@@ -365,14 +432,8 @@ setup = function(ctx, opts)
             util.fail("invalid_argument", "abilities:has_tag 需要非空 tag。")
         end
         local s = data_tbl()
-        if s.loose_tags[tag] then
+        if (s.loose_tag_counts[tag] or 0) > 0 or (s.owned_tag_counts[tag] or 0) > 0 then
             return true
-        end
-        for aid in pairs(s.active) do
-            local def = catalog[aid]
-            if def ~= nil and contains_tag(def.activation_owned_tags, tag) then
-                return true
-            end
         end
         local fx = resolve_status_effects()
         if fx ~= nil and fx:has_tag(tag) then
@@ -466,12 +527,16 @@ setup = function(ctx, opts)
             return { ok = false, reason = "cooldown_remaining", detail = id }
         end
 
-        for running_id in pairs(s.active) do
-            local rdef = catalog[running_id]
-            if rdef ~= nil and #rdef.block_abilities_with_tags > 0 then
-                for _, atag in ipairs(def.tags) do
-                    if contains_tag(rdef.block_abilities_with_tags, atag) then
-                        return { ok = false, reason = "blocked_by_tag", detail = atag }
+        if next(def.tag_set) ~= nil then
+            for running_id in pairs(s.active) do
+                local rdef = catalog[running_id]
+                if rdef ~= nil then
+                    local blocks = rdef.block_abilities_with_tags
+                    for i = 1, #blocks do
+                        local btag = blocks[i]
+                        if def.tag_set[btag] then
+                            return { ok = false, reason = "blocked_by_tag", detail = btag }
+                        end
                     end
                 end
             end
@@ -533,6 +598,9 @@ setup = function(ctx, opts)
             return false
         end
         s.active[id] = nil
+        if def ~= nil then
+            dec_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
+        end
         session_state.publish(session, "ability_ended", {
             ability_id = id,
             instance_seq = inst.seq,
@@ -543,7 +611,7 @@ setup = function(ctx, opts)
 
     local function cancel_by_tag_list(tag_list)
         local s = data_tbl()
-        if next(s.active) == nil then
+        if next(s.active) == nil or #tag_list == 0 then
             return 0
         end
         clear_array(key_scratch)
@@ -557,10 +625,10 @@ setup = function(ctx, opts)
         for i = 1, #key_scratch do
             local aid = key_scratch[i]
             local def = catalog[aid]
-            if def ~= nil then
+            if def ~= nil and next(def.tag_set) ~= nil then
                 local hit = false
-                for _, t in ipairs(def.tags) do
-                    if contains_tag(tag_list, t) then
+                for j = 1, #tag_list do
+                    if def.tag_set[tag_list[j]] then
                         hit = true
                         break
                     end
@@ -578,7 +646,9 @@ setup = function(ctx, opts)
         if not util.is_nonempty_string(tag) then
             return 0
         end
-        return cancel_by_tag_list({ tag })
+        clear_array(tag_scratch)
+        tag_scratch[1] = tag
+        return cancel_by_tag_list(tag_scratch)
     end
 
     local function emit_execution_window(def, inst)
@@ -650,6 +720,7 @@ setup = function(ctx, opts)
 
         local inst = { seq = seq, phase = phase, remaining_phase_ticks = ticks, elapsed_ticks = 0, target_ids = targets }
         s.active[id] = inst
+        inc_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
         session_state.publish(session, "ability_activated", {
             ability_id = id, instance_seq = seq, is_instant = false, initial_phase = phase, target_ids = targets, cue_id = def.cue_id,
         })
@@ -781,6 +852,7 @@ setup = function(ctx, opts)
                     end
                     if not next_phase(def, inst) then
                         s.active[aid] = nil
+                        dec_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
                         completed = completed + 1
                         session_state.publish(session, "ability_ended", {
                             ability_id = aid, instance_seq = inst.seq, was_canceled = false,
@@ -861,9 +933,10 @@ setup = function(ctx, opts)
             s.attr_bases[id] = clamp_attr(s, spec, s.attr_bases[id], false)
         end
         s.loose_tags = {}
+        s.loose_tag_counts = {}
         for _, t in ipairs(data.loose_tags) do
             if util.is_nonempty_string(t) then
-                s.loose_tags[t] = true
+                add_loose_tag_internal(s, t)
             end
         end
         s.cooldowns = {}
@@ -889,12 +962,29 @@ setup = function(ctx, opts)
             end
         end
         s.active = {}
+        s.owned_tag_counts = {}
         for aid, inst in pairs(data.active) do
-            if catalog[aid] ~= nil and util.is_table(inst) and is_finite_int(inst.remaining_phase_ticks) and inst.remaining_phase_ticks > 0 then
+            local def = catalog[aid]
+            if def ~= nil and util.is_table(inst) and is_finite_int(inst.remaining_phase_ticks) and inst.remaining_phase_ticks > 0 then
                 s.active[aid] = util.deepcopy(inst)
+                inc_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
             end
         end
     end
+
+    session_state.on_event(session, function(event, p)
+        if event == "status_effect_periodic" and type(p) == "table" and p.attr ~= nil and attr_specs[p.attr] ~= nil then
+            local before = handle.get_attr_base(p.attr)
+            local next_v = handle.modify_attr_base(p.attr, p.delta)
+            session_state.publish(session, "ability_periodic_applied", {
+                effect_id = p.effect_id,
+                attr = p.attr,
+                applied_delta = next_v - before,
+                new_base = next_v,
+                stacks = p.stacks,
+            })
+        end
+    end)
 
     return handle
 end
