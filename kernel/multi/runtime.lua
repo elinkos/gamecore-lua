@@ -727,6 +727,13 @@ end
 -- Host Runtime 实例工厂（会话管理 / 存读盘 / 事件监听 / drain）
 ------------------------------------------------------------------
 
+local function opt_or(preferred, fallback)
+    if preferred ~= nil then
+        return preferred
+    end
+    return fallback
+end
+
 local RUNTIME_OPT_KEYS = {
     game_id = true,
     content = true,
@@ -747,7 +754,9 @@ local RUNTIME_OPT_KEYS = {
     enable_clock = true,
     enable_time_keys = true,
     enable_simulation = true,
+    simulation = true,
     enable_utility_ai = true,
+    utility_ai = true,
     migrations = true,
     world_event_story_mapping = true,
     predicates = true,
@@ -827,8 +836,10 @@ function M.new_runtime(options)
             initial_zone_id = override.initial_zone_id or options.initial_zone_id,
             enable_clock = options.enable_clock,
             enable_time_keys = options.enable_time_keys,
-            enable_simulation = override.enable_simulation ~= nil and override.enable_simulation or options.enable_simulation,
-            enable_utility_ai = override.enable_utility_ai ~= nil and override.enable_utility_ai or options.enable_utility_ai,
+            enable_simulation = opt_or(override.enable_simulation, options.enable_simulation),
+            simulation = opt_or(override.simulation, options.simulation),
+            enable_utility_ai = opt_or(override.enable_utility_ai, options.enable_utility_ai),
+            utility_ai = opt_or(override.utility_ai, options.utility_ai),
             world_event_story_mapping = override.world_event_story_mapping or options.world_event_story_mapping,
             predicates = override.predicates or options.predicates,
             commands = override.commands or options.commands,

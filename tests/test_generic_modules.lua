@@ -401,3 +401,91 @@ H.test("generic modules/runtime: top-level simulation & utilityAi config keys wo
     H.falsy(rt:has_capability("wallet"), "unconfigured modules stay unloaded")
     H.falsy(rt:has_capability("story"), "unconfigured story module stays unloaded")
 end)
+
+H.test("[adapters parity] Defold multi / Love2D / Godot 适配器透传跨品类配置并完成存读往返", function()
+    local defold_multi = require("adapters.defold.multi_adapter")
+    local love_adapter = require("adapters.love2d.adapter")
+    local godot_adapter = require("adapters.godot.adapter")
+    local json = require("kernel.multi.json")
+
+    local content_files = {
+        ["game-config.json"] = json.encode({
+            version = 1,
+            gameId = "adapter_parity",
+            localizationFile = "loc.json",
+            statusEffectsFile = "fx.json",
+        }),
+        ["loc.json"] = json.encode({
+            default_locale = "en",
+            locales = { en = { wave = "Wave {n}" }, zh = { wave = "第{n}波" } },
+        }),
+        ["fx.json"] = json.encode({
+            haste = { tags = { "speed" }, stack_policy = "refresh", modifiers = { { stat = "spd", op = "flat", value = 5 } } },
+        }),
+    }
+
+    -- 1) Defold multi_adapter 桩（table 持久化 + sys.load_resource）
+    local defold_saves = {}
+    local mock_sys = {
+        load_resource = function(p) return content_files[(p:gsub("^/+", ""))] end,
+        get_save_file = function(app, file) return app .. "/" .. file end,
+        save = function(path, tbl) defold_saves[path] = tbl; return true end,
+        load = function(path) return defold_saves[path] end,
+    }
+    local d_rt = defold_multi.new_runtime({
+        sys = mock_sys,
+        json = { decode = json.decode, encode = json.encode },
+        manifest = { game_config = "game-config.json" },
+        simulation = { step_dt = 0.05, max_substeps = 4 },
+        utility_ai = true,
+    })
+    d_rt:new_game()
+    H.eq(2, d_rt:capability("simulation"):step(0.11).executed_ticks)
+    d_rt:capability("localization"):set_locale("zh")
+    d_rt:capability("status_effects"):apply("haste", 3)
+    d_rt:save("slot1")
+    d_rt:load("slot1")
+    H.eq("zh", d_rt:capability("localization"):locale())
+    H.eq(15, d_rt:capability("status_effects"):evaluate_stat(10, "spd"))
+
+    -- 2) Love2D adapter 桩
+    local love_saves = {}
+    local mock_love = {
+        filesystem = {
+            read = function(p) return content_files[p] or love_saves[p] end,
+            write = function(p, txt) love_saves[p] = txt; return true end,
+            createDirectory = function() return true end,
+        },
+        math = { random = function(a) return a end },
+    }
+    local l_rt = love_adapter.new_runtime({
+        love = mock_love,
+        manifest = { game_config = "game-config.json" },
+        simulation = { step_dt = 0.05 },
+        utility_ai = true,
+    })
+    l_rt:new_game()
+    H.eq(0.05, l_rt:capability("simulation"):snapshot().step_dt)
+    H.truthy(l_rt:has_capability("utility_ai"))
+
+    -- 3) Godot adapter 桩
+    local godot_saves = {}
+    local mock_godot = {
+        read_text = function(p)
+            local rel = p:gsub("^res://content/", "")
+            return content_files[rel] or godot_saves[p]
+        end,
+        write_text = function(p, txt) godot_saves[p] = txt; return true end,
+        file_exists = function(p) return godot_saves[p] ~= nil end,
+    }
+    local g_rt = godot_adapter.new_runtime(mock_godot, {
+        simulation = { step_dt = 0.02, max_substeps = 6 },
+        utility_ai = true,
+    })
+    g_rt:new_game()
+    H.eq(0.02, g_rt:capability("simulation"):snapshot().step_dt)
+    g_rt:capability("status_effects"):apply("haste", 2)
+    g_rt:save("s1")
+    g_rt:load("s1")
+    H.eq(15, g_rt:capability("status_effects"):evaluate_stat(10, "spd"))
+end)

@@ -82,7 +82,8 @@ python -I scripts/serve_web.py
 - **多引擎适配层与示例**：
   - 适配器：`adapters/defold/multi_adapter.lua`（及单机兼容 `adapters/defold/adapter.lua`）、
     `adapters/love2d/adapter.lua`、`adapters/godot/adapter.lua`、`adapters/headless/adapter.lua`。
-  - 多品类/跨引擎示例：`examples/multi_battle/run_example.py`、`examples/multi_cross_engine/cross_engine_example.lua`。
+  - 多品类/跨引擎示例：`examples/multi_battle/run_example.py`、`examples/multi_cross_engine/run_example.py`。
+  - API 速查与跨机器 AI 同步指南：`docs/multi-genre-modules.md`、`docs/ai-sync-and-onboarding.md`。
   - 自动化测试入口：`scripts/run_tests.py`（跨 5 个 Lua 运行时验证 1,100+ 用例）。
 
 ## 验证范围（如实声明，2026-11-20 第二阶段）
