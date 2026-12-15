@@ -121,6 +121,8 @@ function M.new_runtime(options)
         enable_net_sync = options.enable_net_sync,
         net_sync = options.net_sync,
         net_transport = options.net_transport,
+        enable_abilities = options.enable_abilities,
+        abilities = options.abilities,
         migrations = options.migrations,
         world_event_story_mapping = options.world_event_story_mapping,
         predicates = options.predicates,

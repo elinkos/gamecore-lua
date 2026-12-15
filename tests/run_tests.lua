@@ -357,6 +357,8 @@ local files = {
     "tests/test_generic_modules.lua",
     -- 可选实时联网同步模块（传输端口抽象/预测回执/远端快照插值/回环模拟）：
     "tests/test_net_sync.lua",
+    -- 类 UE GAS 跨品类技能、属性集与 Tag 裁决能力：
+    "tests/test_abilities.lua",
 }
 
 local load_failures = 0

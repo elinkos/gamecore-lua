@@ -47,6 +47,7 @@ local cap_quests = require("kernel.multi.quests")
 local cap_story_quests = require("kernel.multi.story_quests")
 local cap_map_world_events = require("kernel.multi.map_world_events")
 local cap_net_sync = require("kernel.multi.net_sync")
+local cap_abilities = require("kernel.multi.abilities")
 
 local M = {}
 
@@ -147,6 +148,7 @@ local CONTENT_FILE_MAPPINGS = {
     { target = "localization", manifest_key = "localization", config_keys = { "localizationFile", "localization_file" } },
     { target = "quests", manifest_key = "quests", config_keys = { "questsFile", "quests_file" } },
     { target = "status_effects", manifest_key = "status_effects", config_keys = { "statusEffectsFile", "status_effects_file" } },
+    { target = "abilities", manifest_key = "abilities", config_keys = { "abilitiesFile", "abilities_file" } },
 }
 
 function M.load_content(content_source, manifest)
@@ -270,6 +272,18 @@ local function resolve_enable_flags(options, content)
     if c.battle ~= nil then e.battle = true end
     if c.localization ~= nil then e.localization = true end
     if c.status_effects ~= nil then e.status_effects = true end
+    if c.abilities ~= nil then e.abilities = true end
+    local ab_cfg
+    if options.abilities ~= nil then
+        ab_cfg = options.abilities
+    else
+        ab_cfg = cfg_pick(gc, "abilities", "abilitiesConfig")
+    end
+    if ab_cfg ~= nil then
+        e.abilities = ab_cfg
+    elseif options.enable_abilities or cfg_pick(gc, "enableAbilities", "enable_abilities") then
+        e.abilities = true
+    end
     if c.quests ~= nil then e.quests = true end
     local sim_cfg = options.simulation ~= nil and options.simulation or cfg_pick(gc, "simulation", "simulationConfig")
     if sim_cfg ~= nil then
@@ -422,6 +436,10 @@ function M.compose_capabilities(options)
     end
     if en.status_effects then
         caps[#caps + 1] = cap_status_effects.def()
+    end
+    if en.abilities then
+        local ab_opts = type(en.abilities) == "table" and en.abilities or nil
+        caps[#caps + 1] = cap_abilities.def(ab_opts)
     end
     if en.localization then
         local loc_opts = type(en.localization) == "table" and en.localization or nil
@@ -784,6 +802,8 @@ local RUNTIME_OPT_KEYS = {
     enable_net_sync = true,
     net_sync = true,
     net_transport = true,
+    enable_abilities = true,
+    abilities = true,
     migrations = true,
     world_event_story_mapping = true,
     predicates = true,
@@ -870,6 +890,8 @@ function M.new_runtime(options)
             enable_net_sync = opt_or(override.enable_net_sync, options.enable_net_sync),
             net_sync = opt_or(override.net_sync, options.net_sync),
             net_transport = opt_or(override.net_transport, options.net_transport),
+            enable_abilities = opt_or(override.enable_abilities, options.enable_abilities),
+            abilities = opt_or(override.abilities, options.abilities),
             world_event_story_mapping = override.world_event_story_mapping or options.world_event_story_mapping,
             predicates = override.predicates or options.predicates,
             commands = override.commands or options.commands,
