@@ -1,0 +1,51 @@
+-- adapters/shared.lua -- 多引擎适配器共享的 runtime.new_runtime 参数转发器，避免各端表字段漂移。
+
+local M = {}
+
+function M.forward_runtime_options(options, overrides)
+    local opts = options or {}
+    local ov = overrides or {}
+    local function pick(key)
+        if ov[key] ~= nil then
+            return ov[key]
+        end
+        return opts[key]
+    end
+    return {
+        game_id = pick("game_id"),
+        content = pick("content"),
+        content_source = pick("content_source"),
+        manifest = pick("manifest"),
+        persistence = pick("persistence"),
+        save_format = pick("save_format"),
+        json = pick("json"),
+        log = pick("log"),
+        random = pick("random"),
+        listeners = pick("listeners"),
+        enable = pick("enable"),
+        placeholders = pick("placeholders"),
+        default_currency = pick("default_currency"),
+        step_budget = pick("step_budget"),
+        initial_room_id = pick("initial_room_id"),
+        initial_zone_id = pick("initial_zone_id"),
+        enable_clock = pick("enable_clock"),
+        enable_time_keys = pick("enable_time_keys"),
+        enable_simulation = pick("enable_simulation"),
+        simulation = pick("simulation"),
+        enable_utility_ai = pick("enable_utility_ai"),
+        utility_ai = pick("utility_ai"),
+        enable_net_sync = pick("enable_net_sync"),
+        net_sync = pick("net_sync"),
+        net_transport = pick("net_transport"),
+        enable_abilities = pick("enable_abilities"),
+        abilities = pick("abilities"),
+        migrations = pick("migrations"),
+        world_event_story_mapping = pick("world_event_story_mapping"),
+        predicates = pick("predicates"),
+        commands = pick("commands"),
+        variables = pick("variables"),
+        extra_capabilities = pick("extra_capabilities"),
+    }
+end
+
+return M

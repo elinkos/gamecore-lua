@@ -8,6 +8,7 @@
 
 local util = require("kernel.util")
 local runtime = require("kernel.multi.runtime")
+local shared = require("adapters.shared")
 
 local M = {}
 
@@ -134,41 +135,14 @@ function M.new_runtime(bridge, options)
         persist = M.persistence(b, options.save_dir)
     end
 
-    return runtime.new_runtime({
-        game_id = options.game_id,
-        content = options.content,
+    return runtime.new_runtime(shared.forward_runtime_options(options, {
         content_source = options.content == nil and M.content_source(b, options.content_root) or nil,
         manifest = manifest,
         persistence = persist,
         save_format = "json",
-        json = options.json,
         log = options.log or M.logger(b),
         random = options.random or (type(b.next_int) == "function" and { next_int = b.next_int } or nil),
-        listeners = options.listeners,
-        enable = options.enable,
-        placeholders = options.placeholders,
-        default_currency = options.default_currency,
-        step_budget = options.step_budget,
-        initial_room_id = options.initial_room_id,
-        initial_zone_id = options.initial_zone_id,
-        enable_clock = options.enable_clock,
-        enable_time_keys = options.enable_time_keys,
-        enable_simulation = options.enable_simulation,
-        simulation = options.simulation,
-        enable_utility_ai = options.enable_utility_ai,
-        utility_ai = options.utility_ai,
-        enable_net_sync = options.enable_net_sync,
-        net_sync = options.net_sync,
-        net_transport = options.net_transport,
-        enable_abilities = options.enable_abilities,
-        abilities = options.abilities,
-        migrations = options.migrations,
-        world_event_story_mapping = options.world_event_story_mapping,
-        predicates = options.predicates,
-        commands = options.commands,
-        variables = options.variables,
-        extra_capabilities = options.extra_capabilities,
-    })
+    }))
 end
 
 return M

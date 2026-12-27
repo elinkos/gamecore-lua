@@ -6,6 +6,9 @@ local util = require("kernel.util")
 local M = {}
 
 local DEFAULT_MAX_DEPTH = 64
+local HARD_MAX_DEPTH = 256
+local DEFAULT_MAX_BYTES = 16 * 1024 * 1024 -- 16 MiB
+local DEFAULT_MAX_NODES = 200000
 local MAX_SAFE_INT = 9007199254740991 -- 2^53 - 1
 
 local ESCAPE_ENCODE = {
@@ -56,7 +59,13 @@ end
 
 local function normalize_options(options)
     if options == nil then
-        return { max_depth = DEFAULT_MAX_DEPTH, empty_table_as = "object" }
+        return {
+            max_depth = DEFAULT_MAX_DEPTH,
+            max_bytes = DEFAULT_MAX_BYTES,
+            max_nodes = DEFAULT_MAX_NODES,
+            empty_table_as = "object",
+            reject_duplicate_keys = false,
+        }
     end
     if type(options) ~= "table" then
         util.fail("invalid_argument", "json 选项必须是表或 nil。")
@@ -64,8 +73,20 @@ local function normalize_options(options)
     local max_depth = options.max_depth
     if max_depth == nil then
         max_depth = DEFAULT_MAX_DEPTH
-    elseif not util.is_integer(max_depth) or max_depth < 1 or max_depth > 1000 then
-        util.fail("invalid_argument", "json options.max_depth 必须是 1..1000 的整数。")
+    elseif not util.is_integer(max_depth) or max_depth < 1 or max_depth > HARD_MAX_DEPTH then
+        util.fail("invalid_argument", "json options.max_depth 必须是 1..256 的整数。")
+    end
+    local max_bytes = options.max_bytes
+    if max_bytes == nil then
+        max_bytes = DEFAULT_MAX_BYTES
+    elseif not util.is_integer(max_bytes) or max_bytes < 1 then
+        util.fail("invalid_argument", "json options.max_bytes 必须是正整数。")
+    end
+    local max_nodes = options.max_nodes
+    if max_nodes == nil then
+        max_nodes = DEFAULT_MAX_NODES
+    elseif not util.is_integer(max_nodes) or max_nodes < 1 then
+        util.fail("invalid_argument", "json options.max_nodes 必须是正整数。")
     end
     local empty_table_as = options.empty_table_as
     if empty_table_as == nil then
@@ -73,9 +94,13 @@ local function normalize_options(options)
     elseif empty_table_as ~= "object" and empty_table_as ~= "array" then
         util.fail("invalid_argument", "json options.empty_table_as 仅支持 'object' 或 'array'。")
     end
+    local reject_dup = options.reject_duplicate_keys == true
     return {
         max_depth = max_depth,
+        max_bytes = max_bytes,
+        max_nodes = max_nodes,
         empty_table_as = empty_table_as,
+        reject_duplicate_keys = reject_dup,
     }
 end
 
@@ -371,6 +396,9 @@ local function parse_object(text, pos, opts, depth)
         end
         local val
         val, pos = parse_value(text, skip_ws(text, pos + 1), opts, depth + 1)
+        if opts.reject_duplicate_keys and out[key] ~= nil then
+            util.fail("invalid_argument", "json.decode: 对象包含重复键 '" .. tostring(key) .. "' @" .. tostring(pos))
+        end
         out[key] = val
         pos = skip_ws(text, pos)
         local ch = string.sub(text, pos, pos)
@@ -385,6 +413,10 @@ local function parse_object(text, pos, opts, depth)
 end
 
 parse_value = function(text, pos, opts, depth)
+    opts.nodes = (opts.nodes or 0) + 1
+    if opts.nodes > opts.max_nodes then
+        util.fail("invalid_argument", "json.decode 节点数量超过上限 " .. tostring(opts.max_nodes))
+    end
     pos = skip_ws(text, pos)
     local ch = string.sub(text, pos, pos)
     if ch == "{" then
@@ -410,6 +442,10 @@ function M.decode(text, options)
         util.fail("invalid_argument", "json.decode 需要字符串，实际: " .. type(text))
     end
     local opts = normalize_options(options)
+    if #text > opts.max_bytes then
+        util.fail("invalid_argument", "json.decode 输入字节数超过上限 " .. tostring(opts.max_bytes))
+    end
+    opts.nodes = 0
     local value, pos = parse_value(text, 1, opts, 1)
     pos = skip_ws(text, pos)
     if pos <= #text then

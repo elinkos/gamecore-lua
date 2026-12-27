@@ -7,6 +7,7 @@
 
 local util = require("kernel.util")
 local runtime = require("kernel.multi.runtime")
+local shared = require("adapters.shared")
 
 local M = {}
 
@@ -108,12 +109,39 @@ function M.fs_persistence(save_dir)
             return false
         end,
         save = function(slot, payload)
-            local f, err = io.open(path_for(slot), "wb")
-            if not f then
-                util.fail("save_failed", "写入存档文件失败：" .. tostring(err))
+            local target = path_for(slot)
+            local data = tostring(payload)
+            local can_rename = type(os) == "table" and type(os.rename) == "function"
+            if not can_rename then
+                local f, err = io.open(target, "wb")
+                if not f then
+                    util.fail("save_failed", "写入存档文件失败：" .. tostring(err))
+                end
+                f:write(data)
+                f:close()
+                return true
             end
-            f:write(tostring(payload))
+            local tmp = target .. ".tmp"
+            local f, err = io.open(tmp, "wb")
+            if not f then
+                util.fail("save_failed", "写入临时存档文件失败：" .. tostring(err))
+            end
+            local ok_w, err_w = f:write(data)
             f:close()
+            if not ok_w then
+                if type(os.remove) == "function" then os.remove(tmp) end
+                util.fail("save_failed", "写入临时存档内容失败：" .. tostring(err_w))
+            end
+            local ok_mv, err_mv = os.rename(tmp, target)
+            if not ok_mv then
+                -- Windows 下 os.rename 不能覆盖已存在目标，删除旧目标后重试
+                if type(os.remove) == "function" then os.remove(target) end
+                ok_mv, err_mv = os.rename(tmp, target)
+            end
+            if not ok_mv then
+                if type(os.remove) == "function" then os.remove(tmp) end
+                util.fail("save_failed", "原子替换存档文件失败：" .. tostring(err_mv))
+            end
             return true
         end,
         load = function(slot)
@@ -145,41 +173,12 @@ function M.new_runtime(options)
     local files = options.files
     local src = options.content_source or (files and M.memory_content_source(files) or nil)
     local persist = options.persistence or M.memory_persistence()
-    return runtime.new_runtime({
-        game_id = options.game_id,
-        content = options.content,
+    return runtime.new_runtime(shared.forward_runtime_options(options, {
         content_source = src,
-        manifest = options.manifest,
         persistence = persist,
         save_format = options.save_format or "json",
-        json = options.json,
         log = options.log or M.noop_logger(),
-        random = options.random,
-        listeners = options.listeners,
-        enable = options.enable,
-        placeholders = options.placeholders,
-        default_currency = options.default_currency,
-        step_budget = options.step_budget,
-        initial_room_id = options.initial_room_id,
-        initial_zone_id = options.initial_zone_id,
-        enable_clock = options.enable_clock,
-        enable_time_keys = options.enable_time_keys,
-        enable_simulation = options.enable_simulation,
-        simulation = options.simulation,
-        enable_utility_ai = options.enable_utility_ai,
-        utility_ai = options.utility_ai,
-        enable_net_sync = options.enable_net_sync,
-        net_sync = options.net_sync,
-        net_transport = options.net_transport,
-        enable_abilities = options.enable_abilities,
-        abilities = options.abilities,
-        migrations = options.migrations,
-        world_event_story_mapping = options.world_event_story_mapping,
-        predicates = options.predicates,
-        commands = options.commands,
-        variables = options.variables,
-        extra_capabilities = options.extra_capabilities,
-    })
+    }))
 end
 
 return M

@@ -289,9 +289,22 @@ setup = function(ctx, opts)
     local server_offset = 0
     local next_input_seq = 0
     local last_acked_seq = 0
-    local pending_inputs = {}
+    local pending_ring = {}
+    local pending_head = 1
+    local pending_count = 0
+    local pending_cap = opts.max_pending_inputs
     local entity_snapshots = {}
     local poll_scratch = {}
+    local channel_handlers = {}
+    local next_handler_token = 1
+
+    local function reset_pending()
+        for i = 1, pending_cap do
+            pending_ring[i] = nil
+        end
+        pending_head = 1
+        pending_count = 0
+    end
 
     local handle = {}
 
@@ -310,10 +323,16 @@ setup = function(ctx, opts)
 
     function handle.bind_transport(first, second)
         local port = arg1(first, second)
-        if type(port) ~= "table" or type(port.send) ~= "function" or type(port.poll) ~= "function" then
-            util.fail("invalid_argument", "net_sync:bind_transport 需要含 send/poll 的端口表。")
+        if port ~= nil and (type(port) ~= "table" or type(port.send) ~= "function" or type(port.poll) ~= "function") then
+            util.fail("invalid_argument", "net_sync:bind_transport 需要含 send/poll 的端口表或 nil。")
         end
         active_transport = port
+        entity_snapshots = {}
+        reset_pending()
+        local_time = 0
+        server_offset = 0
+        next_input_seq = 0
+        last_acked_seq = 0
     end
 
     function handle.connect(first, second)
@@ -327,13 +346,66 @@ setup = function(ctx, opts)
     function handle.disconnect(first, second)
         local reason = arg1(first, second)
         entity_snapshots = {}
-        pending_inputs = {}
+        reset_pending()
         local_time = 0
         server_offset = 0
         next_input_seq = 0
         last_acked_seq = 0
         if active_transport ~= nil then
             call_port(active_transport, "disconnect", reason)
+        end
+    end
+
+    function handle.clear()
+        entity_snapshots = {}
+        reset_pending()
+    end
+
+    function handle.last_acked_seq()
+        return last_acked_seq
+    end
+
+    function handle.remove_entity(first, second)
+        local entity_id = arg1(first, second)
+        if entity_snapshots[entity_id] == nil then
+            return false
+        end
+        entity_snapshots[entity_id] = nil
+        return true
+    end
+
+    function handle.register_channel_handler(first, second, third)
+        local channel, fn = arg2(first, second, third)
+        util.expect(channel ~= nil and type(fn) == "function",
+            "net_sync:register_channel_handler 需要 (channel, function)。")
+        local list = channel_handlers[channel]
+        if list == nil then
+            list = {}
+            channel_handlers[channel] = list
+        end
+        local token = next_handler_token
+        next_handler_token = next_handler_token + 1
+        list[#list + 1] = { token = token, fn = fn }
+        local active = true
+        return function()
+            if not active then
+                return false
+            end
+            active = false
+            local cur = channel_handlers[channel]
+            if cur == nil then
+                return false
+            end
+            for i = #cur, 1, -1 do
+                if cur[i].token == token then
+                    table.remove(cur, i)
+                    if #cur == 0 then
+                        channel_handlers[channel] = nil
+                    end
+                    return true
+                end
+            end
+            return false
         end
     end
 
@@ -380,9 +452,14 @@ setup = function(ctx, opts)
             timestamp = ts,
             input = type(input) == "table" and util.deepcopy(input) or input,
         }
-        pending_inputs[#pending_inputs + 1] = frame
-        while #pending_inputs > opts.max_pending_inputs do
-            table.remove(pending_inputs, 1)
+        if pending_count == pending_cap then
+            -- 稳态满缓冲 O(1) 覆盖最旧帧，零 table.remove 搬移
+            pending_ring[pending_head] = frame
+            pending_head = (pending_head % pending_cap) + 1
+        else
+            local tail = ((pending_head - 1 + pending_count) % pending_cap) + 1
+            pending_ring[tail] = frame
+            pending_count = pending_count + 1
         end
         return next_input_seq
     end
@@ -395,19 +472,21 @@ setup = function(ctx, opts)
         if ack_seq > last_acked_seq then
             last_acked_seq = ack_seq
         end
-        local kept = {}
-        for i = 1, #pending_inputs do
-            local frame = pending_inputs[i]
-            if frame.seq > ack_seq then
-                kept[#kept + 1] = frame
-            end
+        while pending_count > 0 and pending_ring[pending_head].seq <= ack_seq do
+            pending_ring[pending_head] = nil
+            pending_head = (pending_head % pending_cap) + 1
+            pending_count = pending_count - 1
         end
-        pending_inputs = kept
+        local kept = {}
+        for i = 0, pending_count - 1 do
+            local idx = ((pending_head - 1 + i) % pending_cap) + 1
+            kept[i + 1] = pending_ring[idx]
+        end
         return kept
     end
 
     function handle.pending_input_count()
-        return #pending_inputs
+        return pending_count
     end
 
     function handle.reconcile_position(...)
@@ -682,6 +761,18 @@ setup = function(ctx, opts)
 
         for i = 1, count do
             local pkt = dispatched[i]
+            if type(pkt) == "table" and pkt.channel ~= nil then
+                local handlers = channel_handlers[pkt.channel]
+                if handlers ~= nil and #handlers > 0 then
+                    local snap = {}
+                    for j = 1, #handlers do
+                        snap[j] = handlers[j].fn
+                    end
+                    for j = 1, #snap do
+                        snap[j](pkt)
+                    end
+                end
+            end
             session_state.publish(session, "net_packet", pkt)
             if type(pkt) == "table" and pkt.channel ~= nil then
                 local ch = pkt.channel

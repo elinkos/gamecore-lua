@@ -512,3 +512,62 @@ H.test("hardening: P0 回归（环检测/Tag边界/永久Buff/循环deepcopy/单
     end)
     H.falsy(ok_trav)
 end)
+
+H.test("iteration2: json 安全上限、重复键拒绝与 net_sync 环形缓冲/通道/浮点通道归一", function()
+    local json = require("kernel.multi.json")
+    local net_sync = require("kernel.multi.net_sync")
+    local headless = require("adapters.headless.adapter")
+
+    -- 1. JSON max_depth 上限、max_bytes、max_nodes 与 reject_duplicate_keys
+    H.falsy(pcall(json.decode, "{}", { max_depth = 257 }))
+    H.falsy(pcall(json.decode, '{"a":123456}', { max_bytes = 5 }))
+    H.falsy(pcall(json.decode, "[1,2,3,4,5]", { max_nodes = 3 }))
+    H.falsy(pcall(json.decode, '{"a":1,"a":2}', { reject_duplicate_keys = true }))
+    H.eq(2, json.decode('{"a":1,"a":2}').a)
+
+    -- 2. net_sync O(1) 环形输入缓冲、last_acked_seq、remove_entity、clear、channel handler 与浮点通道 2.0
+    local client, server = net_sync.new_loopback_pair()
+    local ch_events = 0
+    local rt = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "net_iter2" } },
+        enable = { net_sync = { transport = client, max_pending_inputs = 3 } },
+        listeners = {
+            function(ev)
+                if ev == "net_channel_2" then ch_events = ch_events + 1 end
+            end,
+        },
+    })
+    rt:new_game()
+    local net = rt:capability("net_sync")
+    for i = 1, 5 do
+        net:push_local_input(i * 0.1, { idx = i })
+    end
+    H.eq(3, net:pending_input_count())
+    local kept = net:acknowledge_inputs(3)
+    H.eq(2, #kept)
+    H.eq(4, kept[1].seq)
+    H.eq(5, kept[2].seq)
+    H.eq(3, net:last_acked_seq())
+
+    net:ingest_snapshot("e1", 1.0, { x = 1, y = 0, z = 0 })
+    H.truthy(net:remove_entity("e1"))
+    H.falsy(net:remove_entity("e1"))
+    net:ingest_snapshot("e2", 1.0, { x = 2, y = 0, z = 0 })
+    net:clear()
+    H.eq(0, net:tracked_entity_count())
+    H.eq(0, net:pending_input_count())
+
+    local direct_hits = 0
+    local unsub = net:register_channel_handler(2, function() direct_hits = direct_hits + 1 end)
+    net:connect("127.0.0.1:8888")
+    server:send(2, { ok = true }, true)
+    net:pump(0.1)
+    H.eq(1, direct_hits)
+    H.eq(1, ch_events)
+    H.truthy(unsub())
+    -- 浮点通道 2.0 在 Lua 5.3/5.4/5.5 下也应归一路由至 net_channel_2
+    server:send(2.0, { ok = true }, true)
+    net:pump(0.1)
+    H.eq(1, direct_hits)
+    H.eq(2, ch_events)
+end)

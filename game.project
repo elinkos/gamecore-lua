@@ -29,3 +29,6 @@ scale_mode = Stretch
 
 [lua_rpg]
 selftest = 0
+
+[library]
+include_dirs = kernel,adapters

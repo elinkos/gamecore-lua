@@ -16,14 +16,14 @@
 | `quests` | `kernel/multi/quests.lua` | `accept(quest_id)`、`advance(quest_id, objective_id, delta)`、`complete(quest_id)`、`is_completed(quest_id)` |
 | `story_quests` | `kernel/multi/story_quests.lua` | 在剧情命令层联动 `quests`（`quest_accept` / `quest_advance` / `quest_complete`）与条件分支 `quest_ready("...")` |
 | `map_world_events` | `kernel/multi/map_world_events.lua` | 将地图移动等事件自动桥接至 `world_events` 并支持经 `world_events_resources` 发放奖励 |
-| `net_sync` | `kernel/multi/net_sync.lua` | 可选联网同步模块：`bind_transport` / `connect` / `send_reliable` / `send_unreliable` / `push_local_input` / `reconcile_position` / `ingest_snapshot` / `sample_entity` / `prune_entities` / `pump(dt)` + 内置测试回环桩 `new_loopback_pair` |
+| `net_sync` | `kernel/multi/net_sync.lua` | 可选联网同步模块：`bind_transport` / `connect` / `disconnect` / `send_reliable` / `send_unreliable` / `push_local_input`（O(1) 环形缓冲）/ `acknowledge_inputs` / `last_acked_seq` / `reconcile_position` / `ingest_snapshot` / `sample_entity` / `remove_entity` / `prune_entities` / `clear` / `register_channel_handler` / `pump(dt)` + 内置测试回环桩 `new_loopback_pair` |
 | `abilities` | `kernel/multi/abilities.lua` | 通用类 UE GAS 能力系统（默认瞬发，可配分段、充能池、O(1) 层级 Tag 与周期 DoT/HoT 联动）：`get_attr_base` / `set_attr_base` / `modify_attr_base` / `get_attr_current` / `add_tag` / `remove_tag` / `has_tag` / `cooldown` / `charges` / `restore_charges` / `is_active` / `active_phase` / `can_activate` / `activate` / `tick` / `cancel` / `cancel_by_tag` / `confirm_execution` |
 
 ---
 
 ## 2. 四大引擎适配器与跨品类配置透传
 
-所有 4 个适配器统一通过 `kernel/multi/runtime.lua` 装载，并透传 `enable`、`simulation`、`utility_ai`、`abilities`、`net_sync`、`net_transport`、`enable_simulation`、`enable_utility_ai`、`enable_abilities`、`enable_net_sync`、`migrations`、`extra_capabilities`：
+所有 4 个适配器统一经 `adapters/shared.lua` 的 `forward_runtime_options` 向 `kernel/multi/runtime.lua` 透传配置（消除字段漂移）；`game.project` 已声明 `[library] include_dirs = kernel,adapters` 供 Defold 直接作为依赖库挂载：
 
 - **Defold（推荐多品类入口）**：`adapters/defold/multi_adapter.lua`（同目录下保留旧版单机适配文件 `adapters/defold/adapter.lua` 供兼容）
   - 桥接 `sys.load_resource`、`sys.get_save_file`、`sys.save` / `sys.load`（支持 `save_format = "table"` 或 `"json"`）与原生 `json`。

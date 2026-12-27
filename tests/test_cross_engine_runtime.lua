@@ -40,7 +40,7 @@ local function assert_clean_kernel_file(rel_path, allowed_requires)
             H.neq(leg, mod, rel_path .. " 不得依赖 legacy 模块 " .. leg)
         end
     end
-    for _, banned in ipairs({ "loadstring", "dofile", "io.open", "os.execute", "os.time", "sys.", "love.", "vmath.", "gui." }) do
+    for _, banned in ipairs({ "loadstring", "dofile", "io.", "os.", "debug.", "sys.", "love.", "vmath.", "gui." }) do
         H.falsy(src:find(banned, 1, true) ~= nil, rel_path .. " 不得含引擎/IO 通道: " .. banned)
     end
 end
@@ -55,6 +55,10 @@ H.test("[跨引擎] 静态隔离：json / story_rpg_commands / runtime 零 legac
         "kernel.util", "kernel.multi.session_state", "kernel.multi.resources.txn_gate",
     })
     assert_clean_kernel_file("kernel/multi/runtime.lua")
+    local rt_src = read_source("kernel/multi/runtime.lua")
+    for mod in rt_src:gmatch('require%(%s*"([%w%._]+)"%s*%)') do
+        H.truthy(mod:sub(1, 7) == "kernel.", "runtime.lua 仅允许 require kernel.* 模块: " .. mod)
+    end
 
     for _, k in ipairs(FORBIDDEN_LEGACY) do
         package.loaded[k] = nil
