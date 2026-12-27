@@ -49,7 +49,11 @@ function M.persistence(options)
     local clean_dir = (string.gsub(save_dir, "/+$", ""))
 
     local function slot_path(slot)
-        local safe = (string.gsub(tostring(slot), "[^%w_%-%.:]", "_"))
+        local raw = tostring(slot)
+        if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
+            util.fail("invalid_argument", "love2d.adapter 存档槽位名非法：" .. raw)
+        end
+        local safe = (string.gsub(raw, "[^%w_%-]", "_"))
         return clean_dir .. "/" .. safe .. ".json"
     end
 
@@ -87,6 +91,9 @@ function M.random(options)
         and type(love_api.math.random) == "function" then
         return {
             next_int = function(min, max)
+                if max <= min then
+                    return min
+                end
                 return love_api.math.random(min, max - 1)
             end,
         }
@@ -102,7 +109,8 @@ function M.new_runtime(options)
         content_source = options.content == nil and M.content_source(options) or nil,
         manifest = options.manifest,
         persistence = options.persistence or M.persistence(options),
-        save_format = "json",
+        save_format = options.save_format or "json",
+        json = options.json,
         log = options.log or M.logger(options.print),
         random = options.random or M.random(options),
         listeners = options.listeners,

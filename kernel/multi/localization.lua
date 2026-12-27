@@ -27,6 +27,9 @@ local function normalize_opts(options)
     end
     if options.fallback_chain ~= nil then
         util.expect(util.is_array(options.fallback_chain), "localization options.fallback_chain 必须是数组。")
+        for i, loc in ipairs(options.fallback_chain) do
+            util.expect(util.is_nonempty_string(loc), string.format("localization options.fallback_chain[%d] 必须是非空字符串。", i))
+        end
         out.fallback_chain = util.deepcopy(options.fallback_chain)
     end
     if options.strict ~= nil then
@@ -36,19 +39,52 @@ local function normalize_opts(options)
     return out
 end
 
+-- 单遍扫描插值，防止参数值内含 $other$ / {other} 被二次展开造成注入
 local function interpolate(template, params)
     if type(params) ~= "table" or (not string.find(template, "{", 1, true) and not string.find(template, "$", 1, true)) then
         return template
     end
-    local out = string.gsub(template, "{([A-Za-z0-9_%.%-]+)}", function(key)
-        local v = params[key]
-        return v ~= nil and tostring(v) or nil
-    end)
-    out = string.gsub(out, "%$([A-Za-z0-9_%.%-]+)%$", function(key)
-        local v = params[key]
-        return v ~= nil and tostring(v) or nil
-    end)
-    return out
+    local parts = nil
+    local len = #template
+    local i = 1
+    local plain_start = 1
+    while i <= len do
+        local ch = string.sub(template, i, i)
+        if ch == "{" or ch == "$" then
+            local close = (ch == "{") and "}" or "$"
+            local s_end = string.find(template, close, i + 1, true)
+            if s_end ~= nil and s_end > i + 1 then
+                local key = string.sub(template, i + 1, s_end - 1)
+                if string.match(key, "^[A-Za-z0-9_%.%-]+$") then
+                    local v = params[key]
+                    if v ~= nil then
+                        if parts == nil then parts = {} end
+                        if i > plain_start then
+                            parts[#parts + 1] = string.sub(template, plain_start, i - 1)
+                        end
+                        parts[#parts + 1] = tostring(v)
+                        i = s_end + 1
+                        plain_start = i
+                    else
+                        i = i + 1
+                    end
+                else
+                    i = i + 1
+                end
+            else
+                i = i + 1
+            end
+        else
+            i = i + 1
+        end
+    end
+    if parts == nil then
+        return template
+    end
+    if plain_start <= len then
+        parts[#parts + 1] = string.sub(template, plain_start, len)
+    end
+    return table.concat(parts)
 end
 
 function M.def(options)
@@ -96,6 +132,11 @@ setup = function(ctx, opts)
     if fallback_chain == nil and cfg.fallback_chain ~= nil then
         if not util.is_array(cfg.fallback_chain) then
             util.fail("content_invalid", "localization.fallback_chain 必须是数组。")
+        end
+        for i, loc in ipairs(cfg.fallback_chain) do
+            if not util.is_nonempty_string(loc) then
+                util.fail("content_invalid", string.format("localization.fallback_chain[%d] 必须是非空字符串。", i))
+            end
         end
         fallback_chain = util.deepcopy(cfg.fallback_chain)
     end

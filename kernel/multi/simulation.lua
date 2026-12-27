@@ -172,13 +172,19 @@ setup = function(ctx, opts)
             return { executed_ticks = 0, tick = s.tick, clamped = false, fired_tasks = {} }
         end
 
-        s.accumulator = s.accumulator + dt * s.time_scale
+        local scaled = dt * s.time_scale
+        if not is_finite(scaled) or not is_finite(s.accumulator + scaled) then
+            s.accumulator = 0.0
+            return { executed_ticks = 0, tick = s.tick, clamped = true, fired_tasks = {} }
+        end
+        s.accumulator = s.accumulator + scaled
         local executed = 0
         local clamped = false
         local fired_all = {}
         local step_dt = opts.step_dt
+        local eps = math.min(1e-12, step_dt * 1e-9)
 
-        while s.accumulator + 1e-12 >= step_dt do
+        while not s.paused and s.time_scale ~= 0 and s.accumulator + eps >= step_dt do
             if executed >= opts.max_substeps then
                 s.accumulator = s.accumulator % step_dt
                 clamped = true
@@ -189,25 +195,35 @@ setup = function(ctx, opts)
             executed = executed + 1
             session_state.publish(session, "simulation_tick", { tick = s.tick })
 
-            local due = {}
-            for _, task in pairs(s.tasks) do
-                if task.due_tick <= s.tick then
-                    due[#due + 1] = task
+            if next(s.tasks) ~= nil then
+                local due = nil
+                for _, task in pairs(s.tasks) do
+                    if task.due_tick <= s.tick then
+                        if due == nil then due = {} end
+                        due[#due + 1] = task
+                    end
                 end
-            end
-            table.sort(due, function(a, b)
-                if a.due_tick ~= b.due_tick then return a.due_tick < b.due_tick end
-                if a.priority ~= b.priority then return a.priority > b.priority end
-                return a.id < b.id
-            end)
-            for _, task in ipairs(due) do
-                if task.interval_ticks > 0 then
-                    task.due_tick = s.tick + task.interval_ticks
-                else
-                    s.tasks[task.id] = nil
+                if due ~= nil then
+                    if #due > 1 then
+                        table.sort(due, function(a, b)
+                            if a.due_tick ~= b.due_tick then return a.due_tick < b.due_tick end
+                            if a.priority ~= b.priority then return a.priority > b.priority end
+                            return a.id < b.id
+                        end)
+                    end
+                    for _, task in ipairs(due) do
+                        -- 重入保护：回调中若已取消或重排同 ID 任务，跳过旧快照条目
+                        if s.tasks[task.id] == task then
+                            if task.interval_ticks > 0 then
+                                task.due_tick = s.tick + task.interval_ticks
+                            else
+                                s.tasks[task.id] = nil
+                            end
+                            fired_all[#fired_all + 1] = { id = task.id, tick = s.tick }
+                            session_state.publish(session, "simulation_timer_fired", { task_id = task.id, tick = s.tick })
+                        end
+                    end
                 end
-                fired_all[#fired_all + 1] = { id = task.id, tick = s.tick }
-                session_state.publish(session, "simulation_timer_fired", { task_id = task.id, tick = s.tick })
             end
         end
 

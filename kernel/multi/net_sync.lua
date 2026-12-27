@@ -328,6 +328,10 @@ setup = function(ctx, opts)
         local reason = arg1(first, second)
         entity_snapshots = {}
         pending_inputs = {}
+        local_time = 0
+        server_offset = 0
+        next_input_seq = 0
+        last_acked_seq = 0
         if active_transport ~= nil then
             call_port(active_transport, "disconnect", reason)
         end
@@ -435,6 +439,12 @@ setup = function(ctx, opts)
         local cx, cy, cz = validate_vec3(current_pos, "current_pos")
         local threshold = snap_threshold == nil and 2.0 or snap_threshold
         local alpha = blend_alpha == nil and 0.25 or blend_alpha
+        if not is_finite(threshold) or threshold < 0 then
+            util.fail("invalid_argument", "net_sync:reconcile_position snap_threshold 必须是非负有限数。")
+        end
+        if not is_finite(alpha) then
+            util.fail("invalid_argument", "net_sync:reconcile_position blend_alpha 必须是有限数。")
+        end
         local dx, dy, dz = rx - cx, ry - cy, rz - cz
         local err_sq = dx * dx + dy * dy + dz * dz
         local err = math.sqrt(err_sq)
@@ -459,8 +469,15 @@ setup = function(ctx, opts)
 
     function handle.ingest_snapshot(first, second, third, fourth)
         local entity_id, server_time, snap = arg3(first, second, third, fourth)
-        if entity_id == nil then
-            util.fail("invalid_argument", "net_sync:ingest_snapshot 需要 entity_id。")
+        local eid_type = type(entity_id)
+        if eid_type ~= "number" and eid_type ~= "string" then
+            util.fail("invalid_argument", "net_sync:ingest_snapshot entity_id 必须是数字或非空字符串。")
+        end
+        if eid_type == "number" and not is_finite(entity_id) then
+            util.fail("invalid_argument", "net_sync:ingest_snapshot entity_id 不能是 NaN 或 ±Inf。")
+        end
+        if eid_type == "string" and entity_id == "" then
+            util.fail("invalid_argument", "net_sync:ingest_snapshot entity_id 不能为空字符串。")
         end
         if not is_finite(server_time) then
             util.fail("invalid_argument", "net_sync:ingest_snapshot server_time 必须是有限数。")
@@ -514,6 +531,9 @@ setup = function(ctx, opts)
             return nil
         end
         local t = render_time == nil and handle.render_time() or render_time
+        if not is_finite(t) then
+            util.fail("invalid_argument", "net_sync:sample_entity render_time 必须是有限数。")
+        end
         if #list == 1 or t <= list[1].server_time then
             local s = list[1]
             return {
@@ -588,6 +608,9 @@ setup = function(ctx, opts)
 
     function handle.prune_entities(first, second, third)
         local now_server_t, max_silent = arg2(first, second, third)
+        if not is_finite(now_server_t) then
+            util.fail("invalid_argument", "net_sync:prune_entities now_server_t 必须是有限数。")
+        end
         if not is_finite(max_silent) or max_silent < 0 then
             util.fail("invalid_argument", "net_sync:prune_entities max_silent_seconds 必须是非负有限数。")
         end
@@ -638,22 +661,37 @@ setup = function(ctx, opts)
             return 0
         end
 
-        for i = #poll_scratch, 1, -1 do
-            poll_scratch[i] = nil
+        local buf = poll_scratch
+        for i = #buf, 1, -1 do
+            buf[i] = nil
         end
-        local packets = active_transport:poll(poll_scratch)
+        local packets = active_transport:poll(buf)
         if type(packets) ~= "table" then
             return 0
         end
 
-        for i = 1, #packets do
-            local pkt = packets[i]
+        -- 快照收到的包列表，防止监听器重入 pump() 覆写 poll_scratch
+        local count = #packets
+        if count == 0 then
+            return 0
+        end
+        local dispatched = {}
+        for i = 1, count do
+            dispatched[i] = packets[i]
+        end
+
+        for i = 1, count do
+            local pkt = dispatched[i]
             session_state.publish(session, "net_packet", pkt)
-            if pkt.channel ~= nil then
-                session_state.publish(session, "net_channel_" .. tostring(pkt.channel), pkt)
+            if type(pkt) == "table" and pkt.channel ~= nil then
+                local ch = pkt.channel
+                local ch_key = (type(ch) == "number" and is_finite(ch) and math.floor(ch) == ch and math.abs(ch) <= 9007199254740991)
+                    and string.format("%.0f", ch)
+                    or tostring(ch)
+                session_state.publish(session, "net_channel_" .. ch_key, pkt)
             end
         end
-        return #packets
+        return count
     end
 
     function handle.save_data()
@@ -672,6 +710,10 @@ setup = function(ctx, opts)
     function handle.load_data(first, second, third)
         local st, data = arg2(first, second, third)
         util.expect(util.is_table(st) and util.is_table(data), "net_sync load_data 需要表参数。")
+        local err = handle.validate(data)
+        if err ~= nil then
+            util.fail("save_invalid", err)
+        end
         local s = session_state.section_data(st, CAP_NAME)
         for k in pairs(s) do s[k] = nil end
     end

@@ -24,9 +24,9 @@ function M.is_string(value)
     return type(value) == "string"
 end
 
--- 严格正整数（含 0 与否由调用方决定）。
+-- 严格有限整数（拒斥 NaN 与 ±Inf）。
 function M.is_integer(value)
-    return type(value) == "number" and math.floor(value) == value
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge and math.floor(value) == value
 end
 
 function M.is_nonempty_string(value)
@@ -47,16 +47,29 @@ function M.is_array(value)
     return true
 end
 
--- 拷贝为纯数据（浅层值类型优先；引用只深拷贝 table）。
+-- 拷贝为纯数据（浅层值类型优先；引用深拷贝 table 并防御循环引用）。
+local function deepcopy_impl(value, seen)
+    if type(value) ~= "table" then
+        return value
+    end
+    local prior = seen[value]
+    if prior ~= nil then
+        return prior
+    end
+    local out = {}
+    seen[value] = out
+    for k, v in pairs(value) do
+        local ck = type(k) == "table" and deepcopy_impl(k, seen) or k
+        out[ck] = deepcopy_impl(v, seen)
+    end
+    return out
+end
+
 function M.deepcopy(value)
     if type(value) ~= "table" then
         return value
     end
-    local out = {}
-    for k, v in pairs(value) do
-        out[k] = M.deepcopy(v)
-    end
-    return out
+    return deepcopy_impl(value, {})
 end
 
 -- 大小写不敏感比较（对齐 C# StringComparer.OrdinalIgnoreCase；中文不受影响）。

@@ -147,7 +147,16 @@ local function encode_value(value, opts, depth, seen)
             local normalized = (value == 0) and 0 or value
             return string.format("%.0f", normalized)
         end
-        return string.format("%.17g", value)
+        -- Lua 5.3+ 精确输出 64 位整数（超出 ±2^53 时避免浮点科学计数法失真）
+        if math.type ~= nil and math.type(value) == "integer" then
+            return string.format("%d", value)
+        end
+        local s = string.format("%.17g", value)
+        -- 规避欧洲等进程 LC_NUMERIC 将小数点输出为逗号导致的非法 JSON
+        if string.find(s, ",", 1, true) ~= nil then
+            s = (string.gsub(s, ",", "."))
+        end
+        return s
     elseif tv == "string" then
         return encode_string(value)
     elseif tv == "table" then

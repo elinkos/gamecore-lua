@@ -59,11 +59,15 @@ local function join_path(base_dir, rel_path)
     if not util.is_nonempty_string(base_dir) then
         return rel_path
     end
-    if string.sub(rel_path, 1, 1) == "/" or rel_path:match("^[A-Za-z]+://") then
-        return rel_path
+    local norm_rel = string.gsub(rel_path, "\\", "/")
+    if norm_rel:match("^%.%.") or norm_rel:match("/%.%./") or norm_rel:match("/%.%.$") or norm_rel:match("^[A-Za-z]:") then
+        util.fail("invalid_argument", "runtime 路径不允许越界穿越：" .. tostring(rel_path))
+    end
+    if string.sub(norm_rel, 1, 1) == "/" or norm_rel:match("^[A-Za-z]+://") then
+        return norm_rel
     end
     local clean_base = string.gsub(base_dir, "/+$", "")
-    local clean_rel = string.gsub(rel_path, "^/+", "")
+    local clean_rel = string.gsub(norm_rel, "^/+", "")
     if clean_base == "" then
         return "/" .. clean_rel
     end
@@ -242,17 +246,33 @@ local function cfg_pick(tbl, ...)
     return nil
 end
 
+local function copy_enable_map(tbl)
+    local out = {}
+    for k, v in pairs(tbl) do
+        if k == "net_sync" and type(v) == "table" and v.transport ~= nil then
+            local nc = {}
+            for nk, nv in pairs(v) do
+                nc[nk] = (nk == "transport") and nv or util.deepcopy(nv)
+            end
+            out[k] = nc
+        else
+            out[k] = util.deepcopy(v)
+        end
+    end
+    return out
+end
+
 local function resolve_enable_flags(options, content)
     if options.enable ~= nil then
         if type(options.enable) ~= "table" then
             util.fail("invalid_argument", "runtime options.enable 必须是表或 nil。")
         end
-        return util.deepcopy(options.enable)
+        return copy_enable_map(options.enable)
     end
     local gc = type(content) == "table" and content.game_config or nil
     local gc_caps = cfg_pick(gc, "capabilities")
     if type(gc_caps) == "table" then
-        return util.deepcopy(gc_caps)
+        return copy_enable_map(gc_caps)
     end
 
     local e = {}
@@ -273,42 +293,64 @@ local function resolve_enable_flags(options, content)
     if c.localization ~= nil then e.localization = true end
     if c.status_effects ~= nil then e.status_effects = true end
     if c.abilities ~= nil then e.abilities = true end
-    local ab_cfg
-    if options.abilities ~= nil then
-        ab_cfg = options.abilities
+    if options.enable_abilities == false then
+        e.abilities = nil
     else
-        ab_cfg = cfg_pick(gc, "abilities", "abilitiesConfig")
-    end
-    if ab_cfg ~= nil then
-        e.abilities = ab_cfg
-    elseif options.enable_abilities or cfg_pick(gc, "enableAbilities", "enable_abilities") then
-        e.abilities = true
+        local ab_cfg
+        if options.abilities ~= nil then
+            ab_cfg = options.abilities
+        else
+            ab_cfg = cfg_pick(gc, "abilities", "abilitiesConfig")
+        end
+        if ab_cfg ~= nil then
+            e.abilities = ab_cfg
+        elseif options.enable_abilities or cfg_pick(gc, "enableAbilities", "enable_abilities") then
+            e.abilities = true
+        end
     end
     if c.quests ~= nil then e.quests = true end
-    local sim_cfg = options.simulation ~= nil and options.simulation or cfg_pick(gc, "simulation", "simulationConfig")
-    if sim_cfg ~= nil then
-        e.simulation = sim_cfg
-    elseif options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then
-        e.simulation = true
-    end
-    local ai_cfg = options.utility_ai ~= nil and options.utility_ai or cfg_pick(gc, "utilityAi", "utility_ai")
-    if ai_cfg ~= nil then
-        e.utility_ai = ai_cfg
-    elseif options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then
-        e.utility_ai = true
-    end
-    local net_cfg
-    if options.net_sync ~= nil then
-        net_cfg = options.net_sync
+    if options.enable_simulation == false then
+        e.simulation = nil
     else
-        net_cfg = cfg_pick(gc, "netSync", "net_sync")
+        local sim_cfg = options.simulation ~= nil and options.simulation or cfg_pick(gc, "simulation", "simulationConfig")
+        if sim_cfg ~= nil then
+            e.simulation = sim_cfg
+        elseif options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then
+            e.simulation = true
+        end
     end
-    if net_cfg ~= nil then
-        e.net_sync = net_cfg
-    elseif options.enable_net_sync or cfg_pick(gc, "enableNetSync", "enable_net_sync") or options.net_transport ~= nil then
-        e.net_sync = true
+    if options.enable_utility_ai == false then
+        e.utility_ai = nil
+    else
+        local ai_cfg = options.utility_ai ~= nil and options.utility_ai or cfg_pick(gc, "utilityAi", "utility_ai")
+        if ai_cfg ~= nil then
+            e.utility_ai = ai_cfg
+        elseif options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then
+            e.utility_ai = true
+        end
     end
-    if c.time_keys ~= nil or options.enable_time_keys then
+    if options.enable_net_sync == false then
+        e.net_sync = nil
+    else
+        local net_cfg
+        if options.net_sync ~= nil then
+            net_cfg = options.net_sync
+        else
+            net_cfg = cfg_pick(gc, "netSync", "net_sync")
+        end
+        if net_cfg ~= nil then
+            e.net_sync = net_cfg
+        elseif options.enable_net_sync or cfg_pick(gc, "enableNetSync", "enable_net_sync") or options.net_transport ~= nil then
+            e.net_sync = true
+        end
+    end
+    if options.enable_time_keys == false then
+        e.time_keys = nil
+        if options.enable_clock or cfg_pick(gc, "enableClock", "enable_clock")
+            or cfg_pick(gc, "postStorySandboxElapsedYears") ~= nil then
+            e.clock = true
+        end
+    elseif c.time_keys ~= nil or options.enable_time_keys or cfg_pick(gc, "enableTimeKeys", "enable_time_keys") then
         e.clock = true
         e.time_keys = true
     elseif options.enable_clock or cfg_pick(gc, "enableClock", "enable_clock")
@@ -449,11 +491,12 @@ function M.compose_capabilities(options)
         caps[#caps + 1] = cap_utility_ai.def()
     end
     if en.net_sync then
-        local net_opts
+        local net_opts = {}
         if type(en.net_sync) == "table" then
-            net_opts = util.deepcopy(en.net_sync)
-        else
-            net_opts = {}
+            -- 保留 transport 原始引用，避免deepcopy破坏回环自引用与元表方法
+            for k, v in pairs(en.net_sync) do
+                net_opts[k] = (k == "transport") and v or util.deepcopy(v)
+            end
         end
         if options.net_transport ~= nil and net_opts.transport == nil then
             net_opts.transport = options.net_transport
@@ -881,8 +924,8 @@ function M.new_runtime(options)
             step_budget = override.step_budget or options.step_budget,
             initial_room_id = override.initial_room_id or options.initial_room_id,
             initial_zone_id = override.initial_zone_id or options.initial_zone_id,
-            enable_clock = options.enable_clock,
-            enable_time_keys = options.enable_time_keys,
+            enable_clock = opt_or(override.enable_clock, options.enable_clock),
+            enable_time_keys = opt_or(override.enable_time_keys, options.enable_time_keys),
             enable_simulation = opt_or(override.enable_simulation, options.enable_simulation),
             simulation = opt_or(override.simulation, options.simulation),
             enable_utility_ai = opt_or(override.enable_utility_ai, options.enable_utility_ai),
@@ -915,10 +958,11 @@ function M.new_runtime(options)
             log = override.log or options.log,
             listeners = { dispatch_listeners },
         }
-        if active_game ~= nil then
-            active_game:shutdown()
-        end
+        local prior = active_game
         active_game = next_game
+        if prior ~= nil then
+            prior:shutdown()
+        end
         return active_game
     end
 
@@ -942,10 +986,11 @@ function M.new_runtime(options)
             log = override.log or options.log,
             listeners = { dispatch_listeners },
         })
-        if active_game ~= nil then
-            active_game:shutdown()
-        end
+        local prior = active_game
         active_game = next_game
+        if prior ~= nil then
+            prior:shutdown()
+        end
         return active_game
     end
 
@@ -1108,9 +1153,10 @@ function M.new_runtime(options)
     end
 
     function rt.shutdown()
-        if active_game ~= nil then
-            active_game:shutdown()
-            active_game = nil
+        local prior = active_game
+        active_game = nil
+        if prior ~= nil then
+            prior:shutdown()
         end
     end
 

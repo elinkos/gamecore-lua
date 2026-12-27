@@ -250,7 +250,8 @@ function M.restore(record, state, game_id, defs, handles, content)
             state.sections[item.name] = item.data
             local handle = handles and handles[item.name] or nil
             if util.is_table(handle) and type(handle.load_data) == "function" then
-                handle.load_data(state, item.data)
+                -- 独立深拷贝 data 作为入参，既保留原地型 load_data 的前置节视图，又避免清空型 load_data 踩踏自身输入
+                handle.load_data(state, util.deepcopy(item.data))
             end
         end
     end)

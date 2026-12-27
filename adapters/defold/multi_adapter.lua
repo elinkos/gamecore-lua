@@ -49,7 +49,12 @@ function M.persistence(options)
     util.expect(util.is_nonempty_string(app_id), "defold.multi_adapter app_id 必须是非空字符串。")
 
     local function path_for(slot)
-        return sys_api.get_save_file(app_id, save_prefix .. tostring(slot))
+        local raw = tostring(slot)
+        if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
+            util.fail("invalid_argument", "defold.multi_adapter 存档槽位名非法：" .. raw)
+        end
+        local safe = (string.gsub(raw, "[^%w_%-]", "_"))
+        return sys_api.get_save_file(app_id, save_prefix .. safe)
     end
 
     return {

@@ -28,8 +28,10 @@ local function is_finite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
 end
 
+local MAX_SAFE_INT = 9007199254740991
+
 local function is_finite_int(n)
-    return is_finite(n) and math.floor(n) == n
+    return is_finite(n) and math.abs(n) <= MAX_SAFE_INT and math.floor(n) == n
 end
 
 local function clear_array(arr)
@@ -40,17 +42,24 @@ end
 
 local function expand_single_tag(tag, dest, seen)
     local idx = 1
-    while true do
+    local len = #tag
+    while idx <= len do
         local sep = string.find(tag, ".", idx, true)
-        local prefix = sep and string.sub(tag, 1, sep - 1) or tag
-        if #prefix > 0 and not seen[prefix] then
-            seen[prefix] = true
-            dest[#dest + 1] = prefix
-        end
         if not sep then
             break
         end
+        if sep > idx then
+            local prefix = string.sub(tag, 1, sep - 1)
+            if not seen[prefix] then
+                seen[prefix] = true
+                dest[#dest + 1] = prefix
+            end
+        end
         idx = sep + 1
+    end
+    if len > 0 and not seen[tag] then
+        seen[tag] = true
+        dest[#dest + 1] = tag
     end
 end
 
@@ -205,6 +214,7 @@ setup = function(ctx)
     sec.periodic_count = 0
 
     local periodic_scratch = {}
+    local tick_depth = 0
 
     local function data_tbl(st)
         return session_state.section_data(st or session, CAP_NAME)
@@ -258,8 +268,12 @@ setup = function(ctx)
         if existing then
             local should_fire_initial = false
             if def.stack_policy == "refresh" then
-                existing.permanent = existing.permanent and is_perm
-                existing.remaining = existing.permanent and 0 or math.max(existing.remaining, rem)
+                if is_perm then
+                    existing.permanent = true
+                    existing.remaining = 0
+                elseif not existing.permanent then
+                    existing.remaining = math.max(existing.remaining, rem)
+                end
             elseif def.stack_policy == "replace" then
                 existing.stacks = 1
                 existing.permanent = is_perm
@@ -270,8 +284,12 @@ setup = function(ctx)
                 should_fire_initial = (def.period_ticks > 0 and def.trigger_on_apply)
             elseif def.stack_policy == "stack" then
                 existing.stacks = math.min(def.max_stacks, existing.stacks + 1)
-                existing.permanent = existing.permanent and is_perm
-                existing.remaining = existing.permanent and 0 or math.max(existing.remaining, rem)
+                if is_perm then
+                    existing.permanent = true
+                    existing.remaining = 0
+                elseif not existing.permanent then
+                    existing.remaining = math.max(existing.remaining, rem)
+                end
             end
             session_state.publish(session, "status_effect_applied", {
                 effect_id = effect_id,
@@ -281,6 +299,8 @@ setup = function(ctx)
             })
             if should_fire_initial then
                 emit_periodic(def, existing)
+                local cur = s.active[effect_id]
+                return cur and cur.stacks or 0
             end
             return existing.stacks
         end
@@ -365,53 +385,76 @@ setup = function(ctx)
         local s = data_tbl()
         if delta == 0 or next(s.active) == nil then return {} end
 
-        if s.periodic_count > 0 then
-            clear_array(periodic_scratch)
-            for _, eff in pairs(s.active) do
-                local def = catalog[eff.id]
-                if def and def.period_ticks > 0 then
-                    periodic_scratch[#periodic_scratch + 1] = eff
-                end
-            end
-            if #periodic_scratch > 1 then
-                table.sort(periodic_scratch, function(a, b)
-                    if a.seq ~= b.seq then return a.seq < b.seq end
-                    return a.id < b.id
-                end)
-            end
-            for i = 1, #periodic_scratch do
-                local eff = periodic_scratch[i]
-                local def = catalog[eff.id]
-                local period = def.period_ticks
-                local rem = eff.permanent and delta or math.min(delta, eff.remaining)
-                while rem > 0 and rem >= eff.next_period_ticks do
-                    rem = rem - eff.next_period_ticks
-                    eff.next_period_ticks = period
-                    emit_periodic(def, eff)
-                end
-                if rem > 0 then
-                    eff.next_period_ticks = eff.next_period_ticks - rem
-                end
-            end
-        end
-
+        local start_seq = s.next_seq
+        local reentrant = tick_depth > 0
+        tick_depth = tick_depth + 1
         local expired = {}
-        for id, eff in pairs(s.active) do
-            if not eff.permanent then
-                eff.remaining = math.max(0, eff.remaining - delta)
-                if eff.remaining == 0 then
-                    expired[#expired + 1] = id
+        local ok, err = pcall(function()
+            if s.periodic_count > 0 then
+                local plist = reentrant and {} or periodic_scratch
+                clear_array(plist)
+                for _, eff in pairs(s.active) do
+                    local def = catalog[eff.id]
+                    if def and def.period_ticks > 0 then
+                        plist[#plist + 1] = eff
+                    end
+                end
+                if #plist > 1 then
+                    table.sort(plist, function(a, b)
+                        if a.seq ~= b.seq then return a.seq < b.seq end
+                        return a.id < b.id
+                    end)
+                end
+                for i = 1, #plist do
+                    local eff = plist[i]
+                    local def = catalog[eff.id]
+                    local period = def.period_ticks
+                    local elapsed = 0
+                    while elapsed < delta do
+                        if s.active[eff.id] ~= eff then
+                            break
+                        end
+                        local avail = eff.permanent
+                            and (delta - elapsed)
+                            or math.min(delta - elapsed, math.max(0, eff.remaining - elapsed))
+                        if avail <= 0 then
+                            break
+                        end
+                        if avail < eff.next_period_ticks then
+                            eff.next_period_ticks = eff.next_period_ticks - avail
+                            break
+                        end
+                        local step = eff.next_period_ticks
+                        elapsed = elapsed + step
+                        eff.next_period_ticks = period
+                        emit_periodic(def, eff)
+                    end
                 end
             end
-        end
-        table.sort(expired)
-        for _, id in ipairs(expired) do
-            local eff = s.active[id]
-            if eff then
-                s.active[id] = nil
-                on_effect_deactivated(s, eff)
-                session_state.publish(session, "status_effect_expired", { effect_id = id })
+
+            for id, eff in pairs(s.active) do
+                if not eff.permanent and eff.seq < start_seq then
+                    eff.remaining = math.max(0, eff.remaining - delta)
+                    if eff.remaining == 0 then
+                        expired[#expired + 1] = id
+                    end
+                end
             end
+            if #expired > 1 then
+                table.sort(expired)
+            end
+            for _, id in ipairs(expired) do
+                local eff = s.active[id]
+                if eff and eff.seq < start_seq and not eff.permanent and eff.remaining == 0 then
+                    s.active[id] = nil
+                    on_effect_deactivated(s, eff)
+                    session_state.publish(session, "status_effect_expired", { effect_id = id })
+                end
+            end
+        end)
+        tick_depth = tick_depth - 1
+        if not ok then
+            error(err, 0)
         end
         return expired
     end
@@ -447,14 +490,40 @@ setup = function(ctx)
             util.fail("invalid_argument", "status_effects:evaluate_stat(base, stat_id) 参数非法。")
         end
         local s = data_tbl()
-        local ordered = {}
-        for _, eff in pairs(s.active) do
-            ordered[#ordered + 1] = eff
+        if next(s.active) == nil then
+            return base_value
         end
-        table.sort(ordered, function(a, b)
-            if a.seq ~= b.seq then return a.seq < b.seq end
-            return a.id < b.id
-        end)
+        local match_count = 0
+        local single_eff = nil
+        for _, eff in pairs(s.active) do
+            local def = catalog[eff.id]
+            if def then
+                local mods = def.modifiers
+                for i = 1, #mods do
+                    if mods[i].stat == stat_id then
+                        match_count = match_count + 1
+                        single_eff = eff
+                        break
+                    end
+                end
+            end
+        end
+        if match_count == 0 then
+            return base_value
+        end
+        local ordered
+        if match_count == 1 then
+            ordered = { single_eff }
+        else
+            ordered = {}
+            for _, eff in pairs(s.active) do
+                ordered[#ordered + 1] = eff
+            end
+            table.sort(ordered, function(a, b)
+                if a.seq ~= b.seq then return a.seq < b.seq end
+                return a.id < b.id
+            end)
+        end
 
         local flat = 0.0
         local percent_add = 0.0
@@ -532,8 +601,17 @@ setup = function(ctx)
         return { next_seq = s.next_seq, active = items }
     end
 
-    function handle.validate(first, second, third)
-        local data = arg2(first, second, third)
+    local ITEM_KEYS = {
+        id = true,
+        stacks = true,
+        remaining = true,
+        permanent = true,
+        seq = true,
+        next_period_ticks = true,
+    }
+
+    function handle.validate(first, second)
+        local data = arg1(first, second)
         if not util.is_table(data) then
             return "status_effects 存档 data 必须是表。"
         end
@@ -549,9 +627,15 @@ setup = function(ctx)
             return "status_effects.active 必须是数组。"
         end
         local seen = {}
+        local seen_seq = {}
         for i, item in ipairs(data.active) do
             if not util.is_table(item) or not util.is_nonempty_string(item.id) then
                 return string.format("status_effects.active[%d].id 非法。", i)
+            end
+            for ik in pairs(item) do
+                if not ITEM_KEYS[ik] then
+                    return string.format("status_effects.active[%d] 含未知键 %s。", i, tostring(ik))
+                end
             end
             if seen[item.id] then
                 return string.format("status_effects.active[%d].id 重复。", i)
@@ -567,11 +651,24 @@ setup = function(ctx)
             if type(item.permanent) ~= "boolean" or not is_finite_int(item.seq) or item.seq < 1 then
                 return string.format("status_effects.active[%d] 字段类型非法。", i)
             end
-            if not item.permanent and (not is_finite_int(item.remaining) or item.remaining < 1) then
+            if seen_seq[item.seq] then
+                return string.format("status_effects.active[%d].seq 重复。", i)
+            end
+            seen_seq[item.seq] = true
+            if item.permanent then
+                if item.remaining ~= nil and (not is_finite_int(item.remaining) or item.remaining ~= 0) then
+                    return string.format("status_effects.active[%d].remaining 永久效果必须为 0。", i)
+                end
+            elseif not is_finite_int(item.remaining) or item.remaining < 1 then
                 return string.format("status_effects.active[%d].remaining 必须是 ≥1 整数。", i)
             end
-            if item.next_period_ticks ~= nil and (not is_finite_int(item.next_period_ticks) or item.next_period_ticks < 0) then
-                return string.format("status_effects.active[%d].next_period_ticks 必须是非负整数。", i)
+            if item.next_period_ticks ~= nil then
+                if not is_finite_int(item.next_period_ticks) or item.next_period_ticks < 0 then
+                    return string.format("status_effects.active[%d].next_period_ticks 必须是非负整数。", i)
+                end
+                if def.period_ticks > 0 and item.next_period_ticks > def.period_ticks then
+                    return string.format("status_effects.active[%d].next_period_ticks 超过 period_ticks。", i)
+                end
             end
         end
         return nil

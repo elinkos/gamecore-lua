@@ -51,16 +51,35 @@ function M.logger(bridge)
     }
 end
 
+local function validate_rel_path(path, label)
+    util.expect(util.is_nonempty_string(path), label .. " 必须是非空字符串。")
+    local norm = string.gsub(path, "\\", "/")
+    if norm:match("^[A-Za-z]:") or norm:match("%.%.$") or norm:match("%.%.%/") or norm:match("^%.%.") then
+        util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
+    end
+    return norm
+end
+
+local function sanitize_slot(slot)
+    local raw = tostring(slot)
+    if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
+        util.fail("invalid_argument", "存档槽位名非法：" .. raw)
+    end
+    return (string.gsub(raw, "[^%w_%-]", "_"))
+end
+
 function M.content_source(bridge, content_root)
     local b = normalize_bridge(bridge)
     local root = content_root and normalize_dir(content_root) or nil
     return {
         read_text = function(path)
-            local target = path
-            if root and not path:match("^[A-Za-z]+://") and string.sub(path, 1, 1) ~= "/" then
-                target = root .. "/" .. path
-            elseif root and string.sub(path, 1, 1) == "/" then
-                target = root .. path
+            local norm = validate_rel_path(path, "godot.content_source path")
+            local target = norm
+            if root and not norm:match("^[A-Za-z]+://") then
+                if string.sub(norm, 1, 1) == "/" then
+                    util.fail("invalid_argument", "godot.content_source 禁止绝对路径越界：" .. tostring(path))
+                end
+                target = root .. "/" .. norm
             end
             return b.read_text(target)
         end,
@@ -76,8 +95,7 @@ function M.persistence(bridge, save_dir)
     local root = normalize_dir(save_dir or "user://saves")
 
     local function slot_path(slot)
-        local safe = (string.gsub(tostring(slot), "[^%w_%-%.:]", "_"))
-        return root .. "/save_" .. safe .. ".json"
+        return root .. "/save_" .. sanitize_slot(slot) .. ".json"
     end
 
     return {
@@ -85,10 +103,14 @@ function M.persistence(bridge, save_dir)
             return b.file_exists(slot_path(slot)) == true
         end or nil,
         save = function(slot, payload)
-            return b.write_text(slot_path(slot), tostring(payload)) ~= false
+            return b.write_text(slot_path(slot), tostring(payload)) == true
         end,
         load = function(slot)
-            return b.read_text(slot_path(slot))
+            local text = b.read_text(slot_path(slot))
+            if type(text) ~= "string" or text == "" then
+                return nil
+            end
+            return text
         end,
         delete = type(b.delete_file) == "function" and function(slot)
             return b.delete_file(slot_path(slot))

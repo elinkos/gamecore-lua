@@ -399,3 +399,116 @@ H.test("abilities & status_effects: 周期性 DoT/HoT 跨模块联动、结转�
     H.eq(1, #periodic_events)
     H.eq(-3, periodic_events[1].applied_delta)
 end)
+
+H.test("hardening: P0 回归（环检测/Tag边界/永久Buff/循环deepcopy/单遍插值/校验/退订）", function()
+    local util = require("kernel.util")
+    local session_state = require("kernel.multi.session_state")
+    local net_sync = require("kernel.multi.net_sync")
+    local headless = require("adapters.headless.adapter")
+    local json = require("kernel.multi.json")
+
+    -- 1. util.is_integer 拒斥 ±Inf/NaN；deepcopy 支持循环引用
+    H.falsy(util.is_integer(math.huge))
+    H.falsy(util.is_integer(-math.huge))
+    H.falsy(util.is_integer(0 / 0))
+    local cyc = { name = "root" }
+    cyc.self = cyc
+    local cyc_copy = util.deepcopy(cyc)
+    H.eq("root", cyc_copy.name)
+    H.truthy(cyc_copy.self == cyc_copy)
+
+    -- 2. session_state.on_event 返回退订函数且 publish 使用快照
+    local st = session_state.new()
+    local fired = 0
+    local unsub
+    unsub = session_state.on_event(st, function()
+        fired = fired + 1
+        session_state.on_event(st, function() fired = fired + 100 end)
+    end)
+    session_state.publish(st, "ping", {})
+    H.eq(1, fired)
+    H.truthy(unsub())
+    H.falsy(unsub())
+
+    -- 3. runtime 透传含环的 net_sync.transport（不栈溢出且保留原始引用）
+    local client, server = net_sync.new_loopback_pair()
+    local rt_net = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "net_ref" } },
+        enable = { net_sync = { transport = client } },
+    })
+    rt_net:new_game()
+    local net = rt_net:capability("net_sync")
+    net:connect("127.0.0.1:7777")
+    H.eq("connected", server:state())
+
+    -- 4. max_attr 互环检测
+    local ok_cycle = pcall(function()
+        local rt_bad = headless.new_runtime({
+            files = {
+                ["game-config.json"] = json.encode({ version = 1, gameId = "bad_attr", abilitiesFile = "ab.json" }),
+                ["ab.json"] = json.encode({
+                    attributes = {
+                        a = { base = 10, max_attr = "b" },
+                        b = { base = 10, max_attr = "a" },
+                    },
+                    abilities = {},
+                }),
+            },
+            manifest = { game_config = "game-config.json" },
+        })
+        rt_bad:new_game()
+    end)
+    H.falsy(ok_cycle)
+
+    -- 5. 畸形点分 Tag（"a..b" 不产生伪前缀 "a."）+ 永久 Buff 不被限时 refresh/stack 降级
+    local rt_fx = headless.new_runtime({
+        files = {
+            ["game-config.json"] = json.encode({
+                version = 1, gameId = "fx_hard", statusEffectsFile = "fx.json", abilitiesFile = "ab.json",
+            }),
+            ["fx.json"] = json.encode({
+                aura = { tags = { "a..b" }, stack_policy = "refresh" },
+                perm_stack = { tags = { "buff.perm" }, stack_policy = "stack", max_stacks = 3 },
+            }),
+            ["ab.json"] = json.encode({ attributes = {}, abilities = {} }),
+        },
+        manifest = { game_config = "game-config.json" },
+    })
+    rt_fx:new_game()
+    local fx = rt_fx:capability("status_effects")
+    local ab = rt_fx:capability("abilities")
+
+    fx:apply("aura", 5)
+    H.truthy(fx:has_tag("a"))
+    H.truthy(fx:has_tag("a..b"))
+    H.falsy(fx:has_tag("a."))
+
+    fx:apply("perm_stack", nil)
+    fx:apply("perm_stack", 2)
+    fx:tick(10)
+    H.truthy(fx:has("perm_stack"))
+    H.eq(2, fx:stacks("perm_stack"))
+
+    -- 6. validate 拒绝未知键与非法参数
+    H.truthy(ab:validate({ next_seq = 1, attr_bases = {}, loose_tags = {}, cooldowns = {}, active = {}, bogus = 1 }) ~= nil)
+    H.truthy(fx:validate({ next_seq = 1, active = { { id = "aura", stacks = 1, remaining = 1, permanent = false, seq = 1, extra = 1 } } }) ~= nil)
+
+    -- 7. localization 单遍插值防止二次展开
+    local rt_loc = headless.new_runtime({
+        content = {
+            localization = {
+                default_locale = "zh",
+                locales = { zh = { greet = "hi {name} / $secret$" } },
+            },
+        },
+    })
+    rt_loc:new_game()
+    local loc = rt_loc:capability("localization")
+    H.eq("hi $secret$ / TOP", loc:t("greet", { name = "$secret$", secret = "TOP" }))
+
+    -- 8. 异常路径穿越拒绝
+    local ok_trav = pcall(function()
+        headless.fs_content_source(".").read_text("../../etc/passwd")
+    end)
+    H.falsy(ok_trav)
+end)

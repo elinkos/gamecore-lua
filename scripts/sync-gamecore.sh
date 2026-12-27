@@ -52,6 +52,10 @@ if [ -z "$ROOT_DIR" ]; then
   fi
 fi
 mkdir -p "$ROOT_DIR"
+case "$BRANCH" in
+  ""|-*) echo "分支名非法: '$BRANCH'" >&2; exit 2 ;;
+esac
+
 ROOT_DIR="$(CDPATH= cd -- "$ROOT_DIR" && pwd)"
 
 TOKEN="${GAMECORE_READ_TOKEN:-}"
@@ -61,9 +65,11 @@ if [ -n "$TOKEN" ]; then
   esac
 elif [ "$STORE_CREDENTIAL" -eq 1 ]; then
   printf "请输入只读 Fine-grained Token: " >&2
+  trap 'stty echo 2>/dev/null || true' EXIT INT TERM
   stty -echo 2>/dev/null || true
   IFS= read -r TOKEN
   stty echo 2>/dev/null || true
+  trap - EXIT INT TERM
   printf "\n" >&2
   [ -n "$TOKEN" ] || { echo "未提供有效 Token。" >&2; exit 2; }
   case "$TOKEN" in
@@ -84,7 +90,7 @@ run_git() {
   if [ -n "$TOKEN" ]; then
     GAMECORE_READ_TOKEN="$TOKEN" GIT_TERMINAL_PROMPT=0 \
       git -c "credential.helper=" \
-          -c 'credential.helper=!f() { test "$1" = get && echo username=x-access-token && echo password="$GAMECORE_READ_TOKEN"; }; f' \
+          -c 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"; }; f' \
           "$@"
   else
     git "$@"
@@ -126,11 +132,20 @@ sync_one() {
   echo "[SYNCED] $key -> $repo_path @ $sha"
 
   if [ "$VERIFY" -eq 1 ]; then
-    if [ "$key" = "csharp" ] && [ -f "$repo_path/engine-free-core.sln" ] && command -v dotnet >/dev/null 2>&1; then
+    if [ "$key" = "csharp" ]; then
+      [ -f "$repo_path/engine-free-core.sln" ] || { echo "未找到 C# 解决方案文件。" >&2; exit 1; }
+      command -v dotnet >/dev/null 2>&1 || { echo "未检测到 dotnet CLI，无法完成 --verify 验证。" >&2; exit 1; }
       dotnet build "$repo_path/engine-free-core.sln" -c Release --nologo
+      dotnet test "$repo_path/engine-free-core.sln" -c Release --no-build --filter "Scope!=HostRepo" --nologo
     fi
-    if [ "$key" = "lua" ] && [ -f "$repo_path/scripts/run_tests.py" ] && [ -d "$repo_path/tools/lupa-lua51" ] && command -v python3 >/dev/null 2>&1; then
-      python3 -I "$repo_path/scripts/run_tests.py" -q
+    if [ "$key" = "lua" ]; then
+      [ -f "$repo_path/scripts/run_tests.py" ] || { echo "未找到 Lua 测试脚本。" >&2; exit 1; }
+      if [ ! -d "$repo_path/tools/lupa-lua51" ]; then
+        echo "[WARN] 缺少 tools/lupa-lua51，跳过 Lua 测试验证。" >&2
+      else
+        command -v python3 >/dev/null 2>&1 || { echo "未检测到 python3，无法完成 --verify 验证。" >&2; exit 1; }
+        python3 -I "$repo_path/scripts/run_tests.py" -q
+      fi
     fi
   fi
 }

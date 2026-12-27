@@ -19,12 +19,35 @@ function M.new()
 end
 
 function M.on_event(state, fn)
+    util.expect(type(fn) == "function", "on_event: 监听器必须是函数。")
     state.listeners[#state.listeners + 1] = fn
+    local active = true
+    return function()
+        if not active then
+            return false
+        end
+        active = false
+        for i = #state.listeners, 1, -1 do
+            if state.listeners[i] == fn then
+                table.remove(state.listeners, i)
+                return true
+            end
+        end
+        return false
+    end
 end
 
 function M.publish(state, event, payload)
-    for _, fn in ipairs(state.listeners) do
-        fn(event, payload)
+    local count = #state.listeners
+    if count == 0 then
+        return
+    end
+    local snapshot = {}
+    for i = 1, count do
+        snapshot[i] = state.listeners[i]
+    end
+    for i = 1, count do
+        snapshot[i](event, payload)
     end
 end
 

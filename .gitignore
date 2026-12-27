@@ -8,10 +8,13 @@ artifacts/
 __pycache__/
 *.py[cod]
 *$py.class
+tools/lupa-lua51/
 
-# Logs & temp files
+# Logs, temp & local env/saves
 *.log
 *.tmp
+.env
+saves/
 
 # IDE & OS artifacts
 .vscode/

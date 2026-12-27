@@ -16,8 +16,10 @@ local function is_finite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
 end
 
+local MAX_SAFE_INT = 9007199254740991
+
 local function is_finite_int(n)
-    return is_finite(n) and math.floor(n) == n
+    return is_finite(n) and math.abs(n) <= MAX_SAFE_INT and math.floor(n) == n
 end
 
 local function clear_array(arr)
@@ -28,17 +30,24 @@ end
 
 local function expand_single_tag(tag, dest, seen)
     local idx = 1
-    while true do
+    local len = #tag
+    while idx <= len do
         local sep = string.find(tag, ".", idx, true)
-        local prefix = sep and string.sub(tag, 1, sep - 1) or tag
-        if #prefix > 0 and not seen[prefix] then
-            seen[prefix] = true
-            dest[#dest + 1] = prefix
-        end
         if not sep then
             break
         end
+        if sep > idx then
+            local prefix = string.sub(tag, 1, sep - 1)
+            if not seen[prefix] then
+                seen[prefix] = true
+                dest[#dest + 1] = prefix
+            end
+        end
         idx = sep + 1
+    end
+    if len > 0 and not seen[tag] then
+        seen[tag] = true
+        dest[#dest + 1] = tag
     end
 end
 
@@ -90,6 +99,36 @@ local function normalize_tag_list(raw, label)
             out[#out + 1] = t
         end
     end
+    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
+    local visit = {}
+    for id in pairs(out) do
+        if visit[id] == nil then
+            local cur = id
+            while cur ~= nil do
+                local st = visit[cur]
+                if st == 1 then
+                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
+                elseif st == 2 then
+                    break
+                end
+                visit[cur] = 1
+                local next_id = out[cur].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                cur = next_id
+            end
+            local mark = id
+            while mark ~= nil and visit[mark] == 1 do
+                visit[mark] = 2
+                local next_id = out[mark].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                mark = next_id
+            end
+        end
+    end
     return out
 end
 
@@ -131,6 +170,36 @@ local function parse_attributes(raw_attrs)
             util.fail("content_invalid", "abilities.attributes[" .. tostring(id) .. "] 需要数值或 {base=...}。")
         end
     end
+    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
+    local visit = {}
+    for id in pairs(out) do
+        if visit[id] == nil then
+            local cur = id
+            while cur ~= nil do
+                local st = visit[cur]
+                if st == 1 then
+                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
+                elseif st == 2 then
+                    break
+                end
+                visit[cur] = 1
+                local next_id = out[cur].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                cur = next_id
+            end
+            local mark = id
+            while mark ~= nil and visit[mark] == 1 do
+                visit[mark] = 2
+                local next_id = out[mark].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                mark = next_id
+            end
+        end
+    end
     return out
 end
 
@@ -152,6 +221,36 @@ local function parse_effect_specs(raw, label)
             out[#out + 1] = { id = item.id, duration_ticks = item.duration_ticks }
         else
             util.fail("content_invalid", string.format("%s[%d] 需要效果 id 或 {id, duration_ticks}。", label, i))
+        end
+    end
+    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
+    local visit = {}
+    for id in pairs(out) do
+        if visit[id] == nil then
+            local cur = id
+            while cur ~= nil do
+                local st = visit[cur]
+                if st == 1 then
+                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
+                elseif st == 2 then
+                    break
+                end
+                visit[cur] = 1
+                local next_id = out[cur].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                cur = next_id
+            end
+            local mark = id
+            while mark ~= nil and visit[mark] == 1 do
+                visit[mark] = 2
+                local next_id = out[mark].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                mark = next_id
+            end
         end
     end
     return out
@@ -232,6 +331,36 @@ local function parse_ability_catalog(raw_abilities)
             cue_id = util.is_nonempty_string(def.cue_id) and def.cue_id or nil,
         }
     end
+    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
+    local visit = {}
+    for id in pairs(out) do
+        if visit[id] == nil then
+            local cur = id
+            while cur ~= nil do
+                local st = visit[cur]
+                if st == 1 then
+                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
+                elseif st == 2 then
+                    break
+                end
+                visit[cur] = 1
+                local next_id = out[cur].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                cur = next_id
+            end
+            local mark = id
+            while mark ~= nil and visit[mark] == 1 do
+                visit[mark] = 2
+                local next_id = out[mark].max_attr
+                if next_id == nil or out[next_id] == nil then
+                    break
+                end
+                mark = next_id
+            end
+        end
+    end
     return out
 end
 
@@ -291,18 +420,38 @@ setup = function(ctx, opts)
     end
     sec.active = {}
 
-    -- 热路径复用缓冲：tick / cancel_by_tag / tag 维护零临时表分配
+    -- 热路径复用缓冲：非重入稳态下零临时表分配，重入时回退至局部缓冲避免相互覆写
     local key_scratch = {}
     local expired_scratch = {}
     local tag_scratch = {}
     local tag_seen_scratch = {}
+    local tick_depth = 0
+    local cancel_depth = 0
+    local tag_scratch_busy = false
 
-    local function expand_single_into_scratch(tag)
-        clear_array(tag_scratch)
-        for k in pairs(tag_seen_scratch) do
-            tag_seen_scratch[k] = nil
+    local function with_expanded_tag(tag, fn)
+        local buf, seen
+        local own = not tag_scratch_busy
+        if own then
+            tag_scratch_busy = true
+            buf = tag_scratch
+            seen = tag_seen_scratch
+            clear_array(buf)
+            for k in pairs(seen) do
+                seen[k] = nil
+            end
+        else
+            buf = {}
+            seen = {}
         end
-        expand_single_tag(tag, tag_scratch, tag_seen_scratch)
+        expand_single_tag(tag, buf, seen)
+        local ok, err = pcall(fn, buf)
+        if own then
+            tag_scratch_busy = false
+        end
+        if not ok then
+            error(err, 0)
+        end
     end
 
     local function data_tbl(st)
@@ -314,8 +463,9 @@ setup = function(ctx, opts)
             return false
         end
         s.loose_tags[tag] = true
-        expand_single_into_scratch(tag)
-        inc_tag_counts(s.loose_tag_counts, tag_scratch)
+        with_expanded_tag(tag, function(expanded)
+            inc_tag_counts(s.loose_tag_counts, expanded)
+        end)
         return true
     end
 
@@ -421,8 +571,9 @@ setup = function(ctx, opts)
             return false
         end
         s.loose_tags[tag] = nil
-        expand_single_into_scratch(tag)
-        dec_tag_counts(s.loose_tag_counts, tag_scratch)
+        with_expanded_tag(tag, function(expanded)
+            dec_tag_counts(s.loose_tag_counts, expanded)
+        end)
         return true
     end
 
@@ -614,29 +765,38 @@ setup = function(ctx, opts)
         if next(s.active) == nil or #tag_list == 0 then
             return 0
         end
-        clear_array(key_scratch)
+        local reentrant = (cancel_depth > 0 or tick_depth > 0)
+        cancel_depth = cancel_depth + 1
+        local keys = reentrant and {} or key_scratch
+        clear_array(keys)
         for aid in pairs(s.active) do
-            key_scratch[#key_scratch + 1] = aid
+            keys[#keys + 1] = aid
         end
-        if #key_scratch > 1 then
-            table.sort(key_scratch)
+        if #keys > 1 then
+            table.sort(keys)
         end
         local count = 0
-        for i = 1, #key_scratch do
-            local aid = key_scratch[i]
-            local def = catalog[aid]
-            if def ~= nil and next(def.tag_set) ~= nil then
-                local hit = false
-                for j = 1, #tag_list do
-                    if def.tag_set[tag_list[j]] then
-                        hit = true
-                        break
+        local ok, err = pcall(function()
+            for i = 1, #keys do
+                local aid = keys[i]
+                local def = catalog[aid]
+                if def ~= nil and next(def.tag_set) ~= nil then
+                    local hit = false
+                    for j = 1, #tag_list do
+                        if def.tag_set[tag_list[j]] then
+                            hit = true
+                            break
+                        end
+                    end
+                    if hit and handle.cancel(aid) then
+                        count = count + 1
                     end
                 end
-                if hit and handle.cancel(aid) then
-                    count = count + 1
-                end
             end
+        end)
+        cancel_depth = cancel_depth - 1
+        if not ok then
+            error(err, 0)
         end
         return count
     end
@@ -646,9 +806,7 @@ setup = function(ctx, opts)
         if not util.is_nonempty_string(tag) then
             return 0
         end
-        clear_array(tag_scratch)
-        tag_scratch[1] = tag
-        return cancel_by_tag_list(tag_scratch)
+        return cancel_by_tag_list({ tag })
     end
 
     local function emit_execution_window(def, inst)
@@ -677,6 +835,10 @@ setup = function(ctx, opts)
 
         if #def.cancel_abilities_with_tags > 0 then
             cancel_by_tag_list(def.cancel_abilities_with_tags)
+            check = handle.can_activate(id)
+            if not check.ok then
+                return check
+            end
         end
         for _, cost in ipairs(def.costs) do
             handle.modify_attr_base(cost.attr, -cost.amount)
@@ -719,6 +881,13 @@ setup = function(ctx, opts)
         end
 
         local inst = { seq = seq, phase = phase, remaining_phase_ticks = ticks, elapsed_ticks = 0, target_ids = targets }
+        local prev = s.active[id]
+        if prev ~= nil then
+            local prev_def = catalog[id]
+            if prev_def ~= nil then
+                dec_tag_counts(s.owned_tag_counts, prev_def.expanded_owned_tags)
+            end
+        end
         s.active[id] = inst
         inc_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
         session_state.publish(session, "ability_activated", {
@@ -775,92 +944,107 @@ setup = function(ctx, opts)
             return 0
         end
 
-        if next(s.cooldowns) ~= nil then
-            clear_array(expired_scratch)
-            for id, rem in pairs(s.cooldowns) do
-                local n = rem - dt
-                if n <= 0 then
-                    expired_scratch[#expired_scratch + 1] = id
-                else
-                    s.cooldowns[id] = n
+        local completed = 0
+        local reentrant = (tick_depth > 0 or cancel_depth > 0)
+        tick_depth = tick_depth + 1
+        local ok, err = pcall(function()
+            local expired = reentrant and {} or expired_scratch
+            if next(s.cooldowns) ~= nil then
+                clear_array(expired)
+                for id, rem in pairs(s.cooldowns) do
+                    local n = rem - dt
+                    if n <= 0 then
+                        expired[#expired + 1] = id
+                    else
+                        s.cooldowns[id] = n
+                    end
+                end
+                for i = 1, #expired do
+                    s.cooldowns[expired[i]] = nil
                 end
             end
-            for i = 1, #expired_scratch do
-                s.cooldowns[expired_scratch[i]] = nil
-            end
-        end
 
-        if next(s.charge_cooldowns) ~= nil then
-            clear_array(expired_scratch)
-            for id, rem_cd in pairs(s.charge_cooldowns) do
-                local def = catalog[id]
-                local cur_c = s.charges[id] or 0
-                if def == nil or def.cooldown_ticks <= 0 or cur_c >= def.max_charges then
-                    expired_scratch[#expired_scratch + 1] = id
-                else
-                    local rem = dt
-                    local cur_cd = rem_cd
-                    while rem > 0 and cur_c < def.max_charges do
-                        if rem < cur_cd then
-                            cur_cd = cur_cd - rem
-                            rem = 0
+            if next(s.charge_cooldowns) ~= nil then
+                clear_array(expired)
+                for id, rem_cd in pairs(s.charge_cooldowns) do
+                    local def = catalog[id]
+                    local cur_c = s.charges[id] or 0
+                    if def == nil or def.cooldown_ticks <= 0 or cur_c >= def.max_charges then
+                        expired[#expired + 1] = id
+                    else
+                        local rem = dt
+                        local cur_cd = rem_cd
+                        while rem > 0 and cur_c < def.max_charges do
+                            if rem < cur_cd then
+                                cur_cd = cur_cd - rem
+                                rem = 0
+                            else
+                                rem = rem - cur_cd
+                                cur_c = cur_c + 1
+                                cur_cd = (cur_c < def.max_charges) and def.cooldown_ticks or 0
+                            end
+                        end
+                        s.charges[id] = cur_c
+                        if cur_c >= def.max_charges or cur_cd <= 0 then
+                            expired[#expired + 1] = id
                         else
-                            rem = rem - cur_cd
-                            cur_c = cur_c + 1
-                            cur_cd = (cur_c < def.max_charges) and def.cooldown_ticks or 0
+                            s.charge_cooldowns[id] = cur_cd
                         end
                     end
-                    s.charges[id] = cur_c
-                    if cur_c >= def.max_charges or cur_cd <= 0 then
-                        expired_scratch[#expired_scratch + 1] = id
-                    else
-                        s.charge_cooldowns[id] = cur_cd
+                end
+                for i = 1, #expired do
+                    s.charge_cooldowns[expired[i]] = nil
+                end
+            end
+
+            if next(s.active) == nil then
+                return
+            end
+
+            local keys = reentrant and {} or key_scratch
+            clear_array(keys)
+            for aid in pairs(s.active) do
+                keys[#keys + 1] = aid
+            end
+            if #keys > 1 then
+                table.sort(keys)
+            end
+
+            for i = 1, #keys do
+                local aid = keys[i]
+                local inst = s.active[aid]
+                local def = catalog[aid]
+                if inst ~= nil and def ~= nil then
+                    local rem_dt = dt
+                    while rem_dt > 0 do
+                        if s.active[aid] ~= inst then
+                            break
+                        end
+                        local step = math.min(rem_dt, inst.remaining_phase_ticks)
+                        inst.remaining_phase_ticks = inst.remaining_phase_ticks - step
+                        inst.elapsed_ticks = inst.elapsed_ticks + step
+                        rem_dt = rem_dt - step
+                        if inst.remaining_phase_ticks > 0 then
+                            break
+                        end
+                        if not next_phase(def, inst) then
+                            if s.active[aid] == inst then
+                                s.active[aid] = nil
+                                dec_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
+                                completed = completed + 1
+                                session_state.publish(session, "ability_ended", {
+                                    ability_id = aid, instance_seq = inst.seq, was_canceled = false,
+                                })
+                            end
+                            break
+                        end
                     end
                 end
             end
-            for i = 1, #expired_scratch do
-                s.charge_cooldowns[expired_scratch[i]] = nil
-            end
-        end
-
-        if next(s.active) == nil then
-            return 0
-        end
-
-        clear_array(key_scratch)
-        for aid in pairs(s.active) do
-            key_scratch[#key_scratch + 1] = aid
-        end
-        if #key_scratch > 1 then
-            table.sort(key_scratch)
-        end
-
-        local completed = 0
-        for i = 1, #key_scratch do
-            local aid = key_scratch[i]
-            local inst = s.active[aid]
-            local def = catalog[aid]
-            if inst ~= nil and def ~= nil then
-                local rem_dt = dt
-                while rem_dt > 0 do
-                    local step = math.min(rem_dt, inst.remaining_phase_ticks)
-                    inst.remaining_phase_ticks = inst.remaining_phase_ticks - step
-                    inst.elapsed_ticks = inst.elapsed_ticks + step
-                    rem_dt = rem_dt - step
-                    if inst.remaining_phase_ticks > 0 then
-                        break
-                    end
-                    if not next_phase(def, inst) then
-                        s.active[aid] = nil
-                        dec_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
-                        completed = completed + 1
-                        session_state.publish(session, "ability_ended", {
-                            ability_id = aid, instance_seq = inst.seq, was_canceled = false,
-                        })
-                        break
-                    end
-                end
-            end
+        end)
+        tick_depth = tick_depth - 1
+        if not ok then
+            error(err, 0)
         end
         return completed
     end
@@ -904,10 +1088,25 @@ setup = function(ctx, opts)
         }
     end
 
+    local VALID_SAVE_KEYS = {
+        next_seq = true,
+        attr_bases = true,
+        loose_tags = true,
+        cooldowns = true,
+        charges = true,
+        charge_cooldowns = true,
+        active = true,
+    }
+
     function handle.validate(first, second)
         local data = (first == handle) and second or first
         if not util.is_table(data) then
             return "abilities 存档 data 必须是表。"
+        end
+        for k in pairs(data) do
+            if not VALID_SAVE_KEYS[k] then
+                return "abilities 存档含未知键：" .. tostring(k)
+            end
         end
         if not is_finite_int(data.next_seq) or data.next_seq < 1 then
             return "abilities.next_seq 非法。"
@@ -916,14 +1115,70 @@ setup = function(ctx, opts)
             or not util.is_table(data.cooldowns) or not util.is_table(data.active) then
             return "abilities 存档缺少必需字段。"
         end
+        for k, v in pairs(data.attr_bases) do
+            if not util.is_nonempty_string(k) or not is_finite(v) then
+                return "abilities.attr_bases 条目非法：" .. tostring(k)
+            end
+        end
+        for i, t in ipairs(data.loose_tags) do
+            if not util.is_nonempty_string(t) then
+                return string.format("abilities.loose_tags[%d] 必须是非空字符串。", i)
+            end
+        end
+        for aid, rem in pairs(data.cooldowns) do
+            if not util.is_nonempty_string(aid) or not is_finite_int(rem) or rem < 0 then
+                return "abilities.cooldowns 条目非法：" .. tostring(aid)
+            end
+        end
+        if data.charges ~= nil then
+            if not util.is_table(data.charges) then
+                return "abilities.charges 必须是表。"
+            end
+            for aid, cnt in pairs(data.charges) do
+                if not util.is_nonempty_string(aid) or not is_finite_int(cnt) or cnt < 0 then
+                    return "abilities.charges 条目非法：" .. tostring(aid)
+                end
+            end
+        end
+        if data.charge_cooldowns ~= nil then
+            if not util.is_table(data.charge_cooldowns) then
+                return "abilities.charge_cooldowns 必须是表。"
+            end
+            for aid, rcd in pairs(data.charge_cooldowns) do
+                if not util.is_nonempty_string(aid) or not is_finite_int(rcd) or rcd < 0 then
+                    return "abilities.charge_cooldowns 条目非法：" .. tostring(aid)
+                end
+            end
+        end
+        for aid, inst in pairs(data.active) do
+            if not util.is_nonempty_string(aid) or not util.is_table(inst) then
+                return "abilities.active 条目非法：" .. tostring(aid)
+            end
+            if not is_finite_int(inst.seq) or inst.seq < 1 then
+                return "abilities.active[" .. aid .. "].seq 非法。"
+            end
+            if inst.phase ~= "startup" and inst.phase ~= "active" and inst.phase ~= "recovery" then
+                return "abilities.active[" .. aid .. "].phase 非法。"
+            end
+            if not is_finite_int(inst.remaining_phase_ticks) or inst.remaining_phase_ticks < 1 then
+                return "abilities.active[" .. aid .. "].remaining_phase_ticks 非法。"
+            end
+            if inst.elapsed_ticks ~= nil and (not is_finite_int(inst.elapsed_ticks) or inst.elapsed_ticks < 0) then
+                return "abilities.active[" .. aid .. "].elapsed_ticks 非法。"
+            end
+        end
         return nil
     end
 
     function handle.load_data(first, second, third)
         local st, data = arg2(first, second, third)
         util.expect(util.is_table(st) and util.is_table(data), "abilities load_data 需要表参数。")
+        local err = handle.validate(data)
+        if err ~= nil then
+            util.fail("save_invalid", err)
+        end
         local s = data_tbl(st)
-        s.next_seq = data.next_seq
+        for k in pairs(s) do s[k] = nil end
         s.attr_bases = {}
         for id, spec in pairs(attr_specs) do
             local loaded_v = data.attr_bases[id]
@@ -956,20 +1211,29 @@ setup = function(ctx, opts)
                 if loaded_c > def.max_charges then loaded_c = def.max_charges end
                 s.charges[aid] = loaded_c
                 local loaded_rcd = type(data.charge_cooldowns) == "table" and data.charge_cooldowns[aid] or nil
-                if loaded_c < def.max_charges and def.cooldown_ticks > 0 and is_finite_int(loaded_rcd) and loaded_rcd > 0 then
-                    s.charge_cooldowns[aid] = loaded_rcd
+                if loaded_c < def.max_charges and def.cooldown_ticks > 0 then
+                    if is_finite_int(loaded_rcd) and loaded_rcd > 0 then
+                        s.charge_cooldowns[aid] = math.min(loaded_rcd, def.cooldown_ticks)
+                    else
+                        s.charge_cooldowns[aid] = def.cooldown_ticks
+                    end
                 end
             end
         end
         s.active = {}
         s.owned_tag_counts = {}
+        local max_seq = 0
         for aid, inst in pairs(data.active) do
             local def = catalog[aid]
             if def ~= nil and util.is_table(inst) and is_finite_int(inst.remaining_phase_ticks) and inst.remaining_phase_ticks > 0 then
                 s.active[aid] = util.deepcopy(inst)
                 inc_tag_counts(s.owned_tag_counts, def.expanded_owned_tags)
+                if is_finite_int(inst.seq) and inst.seq > max_seq then
+                    max_seq = inst.seq
+                end
             end
         end
+        s.next_seq = math.max(data.next_seq, max_seq + 1)
     end
 
     session_state.on_event(session, function(event, p)

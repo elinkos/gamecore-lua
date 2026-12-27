@@ -11,12 +11,14 @@
 - lupa 2.8 提供 Lua 5.1 运行时（与 Defold/LuaJIT 的 5.1 语义基线一致）。
 """
 
-import io as _io
+import json as _json
 import os
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -63,21 +65,32 @@ end
 """)
 
 script_path = os.path.join(ROOT, "tests", "run_tests.lua").replace("\\", "/")
+root_lua = _json.dumps(ROOT.replace("\\", "/"), ensure_ascii=False)
+script_lua = _json.dumps(script_path, ensure_ascii=False)
 runtime.execute("package.path = %s .. '/?.lua;' .. %s .. '/?/init.lua;' .. package.path"
-                % (repr(ROOT.replace("\\", "/")), repr(ROOT.replace("\\", "/"))))
+                % (root_lua, root_lua))
 
 ok, err = runtime.eval(
-    "(function() local ok, err = pcall(function() dofile(%r) end) return ok, err end)()"
-    % script_path)
+    "(function() local ok, err = pcall(function() dofile(%s) end) return ok, err end)()"
+    % script_lua)
 
 output = "".join(_chunks)
 
 if not ok:
     # run_tests.lua 在有失败时会主动 error("tests failed")；err 即该字符串。
     summary_line = None
-    for line in output.splitlines():
+    lines = output.splitlines()
+    for line in lines:
         if line.startswith("TESTS-PASS "):
             summary_line = line
+    if quiet:
+        for i, line in enumerate(lines):
+            if "失败明细:" in line or "[FAIL]" in line:
+                sys.stderr.write(line + "\n")
+                if "失败明细:" in line:
+                    for tail in lines[i + 1:]:
+                        sys.stderr.write(tail + "\n")
+                    break
     if summary_line:
         sys.stdout.write("\n" + summary_line + "\n")
     else:

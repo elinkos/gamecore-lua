@@ -71,7 +71,7 @@ function Invoke-GitWithAuth([string[]]$GitArgs, [string]$Token) {
         if (-not [string]::IsNullOrWhiteSpace($Token)) {
             $env:GAMECORE_READ_TOKEN = $Token
             $env:GIT_TERMINAL_PROMPT = "0"
-            $helper = 'credential.helper=!f() { test $1 = get && echo username=x-access-token && echo password=$GAMECORE_READ_TOKEN; }; f'
+            $helper = 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"; }; f'
             & git -c "credential.helper=" -c $helper @GitArgs
         }
         else {
@@ -88,18 +88,17 @@ function Invoke-GitWithAuth([string[]]$GitArgs, [string]$Token) {
     }
 }
 
+if ($Branch.StartsWith("-") -or [string]::IsNullOrWhiteSpace($Branch)) {
+    throw "分支名非法：'$Branch'。"
+}
+
 $resolvedRoot = Resolve-TargetRoot $RootDir
 $token = Get-PlainToken -PromptIfMissing:$StoreCredential
 
 if ($StoreCredential) {
     $helperConfigured = (& git config --get credential.helper)
     if ([string]::IsNullOrWhiteSpace($helperConfigured)) {
-        if ($IsWindows -or $env:OS -eq "Windows_NT") {
-            & git config --global credential.helper manager
-        }
-        else {
-            throw "当前系统未配置 git credential.helper，请改用环境变量 GAMECORE_READ_TOKEN。"
-        }
+        throw "当前系统未配置 git credential.helper，请先手动配置（如 git config --global credential.helper manager），或改用环境变量 GAMECORE_READ_TOKEN。"
     }
 
     "protocol=https`nhost=github.com`nusername=x-access-token`npassword=$token`n`n" | & git credential approve
@@ -170,12 +169,20 @@ if ($Verify) {
     if ($syncedPaths.ContainsKey("csharp")) {
         $csDir = $syncedPaths["csharp"]
         $sln = Join-Path $csDir "engine-free-core.sln"
-        if ((Test-Path -LiteralPath $sln) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-            Write-Output "验证 C# 构建 ($csDir)..."
-            & dotnet build $sln -c Release --nologo
-            if ($LASTEXITCODE -ne 0) {
-                throw "C# Release 构建验证失败。"
-            }
+        if (-not (Test-Path -LiteralPath $sln)) {
+            throw "未找到 C# 解决方案文件：$sln"
+        }
+        if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+            throw "未检测到 dotnet CLI，无法完成 C# -Verify 验证。"
+        }
+        Write-Output "验证 C# 构建与测试 ($csDir)..."
+        & dotnet build $sln -c Release --nologo
+        if ($LASTEXITCODE -ne 0) {
+            throw "C# Release 构建验证失败。"
+        }
+        & dotnet test $sln -c Release --no-build --filter "Scope!=HostRepo" --nologo
+        if ($LASTEXITCODE -ne 0) {
+            throw "C# 测试验证失败。"
         }
     }
 
@@ -183,7 +190,16 @@ if ($Verify) {
         $luaDir = $syncedPaths["lua"]
         $runTestsPy = Join-Path $luaDir "scripts/run_tests.py"
         $lupaDir = Join-Path $luaDir "tools/lupa-lua51"
-        if ((Test-Path -LiteralPath $runTestsPy) -and (Test-Path -LiteralPath $lupaDir) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+        if (-not (Test-Path -LiteralPath $runTestsPy)) {
+            throw "未找到 Lua 测试脚本：$runTestsPy"
+        }
+        if (-not (Test-Path -LiteralPath $lupaDir)) {
+            Write-Warning "缺少 $lupaDir，跳过 Lua 测试验证（可先执行 python -I -m pip install --target $lupaDir lupa）。"
+        }
+        elseif (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+            throw "未检测到 python，无法完成 Lua -Verify 验证。"
+        }
+        else {
             Write-Output "验证 Lua 测试套件 ($luaDir)..."
             & python -I $runTestsPy -q
             if ($LASTEXITCODE -ne 0) {

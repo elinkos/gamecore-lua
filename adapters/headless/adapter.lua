@@ -67,8 +67,13 @@ function M.fs_content_source(base_dir)
     local clean_base = base_dir and (string.gsub(base_dir, "[/\\]+$", "")) or nil
     return {
         read_text = function(path)
-            local clean = (string.gsub(tostring(path), "^/+", ""))
-            local full = clean_base and (clean_base .. "/" .. clean) or clean
+            util.expect(util.is_nonempty_string(path), "headless.fs_content_source.read_text 需要非空字符串路径。")
+            local norm = string.gsub(path, "\\", "/")
+            norm = (string.gsub(norm, "^/+", ""))
+            if norm == "" or norm:match("^[A-Za-z]:") or norm:match("^%.%.") or norm:match("/%.%./") or norm:match("/%.%.$") then
+                util.fail("invalid_argument", "headless.fs_content_source 禁止路径穿越：" .. tostring(path))
+            end
+            local full = clean_base and (clean_base .. "/" .. norm) or norm
             local f = io.open(full, "rb")
             if not f then
                 return nil
@@ -86,7 +91,11 @@ function M.fs_persistence(save_dir)
     end
     local clean_dir = (string.gsub(save_dir or ".", "[/\\]+$", ""))
     local function path_for(slot)
-        local safe = (string.gsub(tostring(slot), "[^%w_%-%.:]", "_"))
+        local raw = tostring(slot)
+        if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
+            util.fail("invalid_argument", "headless.fs_persistence 存档槽位名非法：" .. raw)
+        end
+        local safe = (string.gsub(raw, "[^%w_%-]", "_"))
         return clean_dir .. "/save_" .. safe .. ".json"
     end
     return {
