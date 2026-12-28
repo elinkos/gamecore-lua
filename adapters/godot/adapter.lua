@@ -52,25 +52,6 @@ function M.logger(bridge)
     }
 end
 
-local function validate_rel_path(path, label)
-    util.expect(util.is_nonempty_string(path), label .. " 必须是非空字符串。")
-    local norm = string.gsub(path, "\\", "/")
-    if norm:match("^[A-Za-z]:") then
-        util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
-    end
-    local rest = norm
-    local scheme_end = norm:match("^[A-Za-z]+://()")
-    if scheme_end then
-        rest = string.sub(norm, scheme_end)
-    end
-    for seg in string.gmatch(rest, "[^/]+") do
-        if seg == ".." then
-            util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
-        end
-    end
-    return norm
-end
-
 local function sanitize_slot(slot)
     local raw = tostring(slot)
     if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
@@ -84,7 +65,7 @@ function M.content_source(bridge, content_root)
     local root = content_root and normalize_dir(content_root) or nil
     return {
         read_text = function(path)
-            local norm = validate_rel_path(path, "godot.content_source path")
+            local norm = shared.validate_rel_path(path, "godot.content_source path")
             local target = norm
             if root then
                 if norm:match("^[A-Za-z]+://") then
@@ -119,7 +100,10 @@ function M.persistence(bridge, save_dir)
             return b.file_exists(slot_path(slot)) == true
         end or nil,
         save = function(slot, payload)
-            return b.write_text(slot_path(slot), tostring(payload)) == true
+            if type(payload) ~= "string" then
+                util.fail("invalid_argument", "godot.persistence.save 需要字符串负载（请使用 save_format='json'），实际 " .. type(payload))
+            end
+            return b.write_text(slot_path(slot), payload) == true
         end,
         load = function(slot)
             local text = b.read_text(slot_path(slot))

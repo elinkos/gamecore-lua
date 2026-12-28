@@ -235,12 +235,22 @@ setup = function(ctx)
             return
         end
         local total_delta = def.scale_by_stacks and (def.periodic_delta * eff.stacks) or def.periodic_delta
+        if not is_finite(total_delta) then
+            util.fail("invalid_argument", "status_effects 周期增量溢出：" .. tostring(eff.id))
+        end
         session_state.publish(session, "status_effect_periodic", {
             effect_id = eff.id,
             attr = def.periodic_attr,
             delta = total_delta,
             stacks = eff.stacks,
         })
+    end
+
+    local eval_scratch = {}
+    local eval_depth = 0
+    local function compare_active_eff(a, b)
+        if a.seq ~= b.seq then return a.seq < b.seq end
+        return a.id < b.id
     end
 
     local handle = {}
@@ -513,44 +523,69 @@ setup = function(ctx)
         if match_count == 0 then
             return base_value
         end
-        local ordered
-        if match_count == 1 then
-            ordered = { single_eff }
-        else
-            ordered = {}
-            for _, eff in pairs(s.active) do
-                ordered[#ordered + 1] = eff
-            end
-            table.sort(ordered, function(a, b)
-                if a.seq ~= b.seq then return a.seq < b.seq end
-                return a.id < b.id
-            end)
-        end
 
         local flat = 0.0
         local percent_add = 0.0
         local mult = 1.0
         local override_val = nil
 
-        for _, eff in ipairs(ordered) do
+        local function accumulate(eff)
             local def = catalog[eff.id]
-            if def then
-                for _, mod in ipairs(def.modifiers) do
-                    if mod.stat == stat_id then
-                        if mod.op == "flat" then
-                            flat = flat + mod.value * eff.stacks
-                        elseif mod.op == "percent_add" then
-                            percent_add = percent_add + mod.value * eff.stacks
-                        elseif mod.op == "mult" then
-                            for _ = 1, eff.stacks do
-                                mult = mult * mod.value
-                            end
-                        elseif mod.op == "override" then
-                            override_val = mod.value
+            if not def then return end
+            local mods = def.modifiers
+            for i = 1, #mods do
+                local mod = mods[i]
+                if mod.stat == stat_id then
+                    if mod.op == "flat" then
+                        flat = flat + mod.value * eff.stacks
+                    elseif mod.op == "percent_add" then
+                        percent_add = percent_add + mod.value * eff.stacks
+                    elseif mod.op == "mult" then
+                        for _ = 1, eff.stacks do
+                            mult = mult * mod.value
+                        end
+                    elseif mod.op == "override" then
+                        override_val = mod.value
+                    end
+                end
+            end
+        end
+
+        if match_count == 1 then
+            accumulate(single_eff)
+        else
+            local reentrant = eval_depth > 0
+            eval_depth = eval_depth + 1
+            local ordered = reentrant and {} or eval_scratch
+            local n = 0
+            for _, eff in pairs(s.active) do
+                local def = catalog[eff.id]
+                if def then
+                    local mods = def.modifiers
+                    for i = 1, #mods do
+                        if mods[i].stat == stat_id then
+                            n = n + 1
+                            ordered[n] = eff
+                            break
                         end
                     end
                 end
             end
+            if not reentrant then
+                for i = #ordered, n + 1, -1 do
+                    ordered[i] = nil
+                end
+            end
+            table.sort(ordered, compare_active_eff)
+            for i = 1, n do
+                accumulate(ordered[i])
+            end
+            if not reentrant then
+                for i = n, 1, -1 do
+                    ordered[i] = nil
+                end
+            end
+            eval_depth = eval_depth - 1
         end
 
         if override_val ~= nil then
@@ -665,11 +700,11 @@ setup = function(ctx)
                 return string.format("status_effects.active[%d].remaining 必须是 ≥1 整数。", i)
             end
             if item.next_period_ticks ~= nil then
-                if not is_finite_int(item.next_period_ticks) or item.next_period_ticks < 0 then
-                    return string.format("status_effects.active[%d].next_period_ticks 必须是非负整数。", i)
+                if def.period_ticks <= 0 then
+                    return string.format("status_effects.active[%d].next_period_ticks 仅适用于周期效果。", i)
                 end
-                if def.period_ticks > 0 and item.next_period_ticks > def.period_ticks then
-                    return string.format("status_effects.active[%d].next_period_ticks 超过 period_ticks。", i)
+                if not is_finite_int(item.next_period_ticks) or item.next_period_ticks < 1 or item.next_period_ticks > def.period_ticks then
+                    return string.format("status_effects.active[%d].next_period_ticks 必须是 1..period_ticks 整数。", i)
                 end
             end
         end

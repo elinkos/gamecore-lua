@@ -55,18 +55,41 @@ local M = {}
 -- 路径拼接与端口校验
 ------------------------------------------------------------------
 
-local function join_path(base_dir, rel_path)
-    if not util.is_nonempty_string(base_dir) then
-        return rel_path
+local function has_parent_segment(norm_path)
+    local rest = norm_path
+    local scheme_end = norm_path:match("^[A-Za-z]+://()")
+    if scheme_end then
+        rest = string.sub(norm_path, scheme_end)
     end
+    for seg in string.gmatch(rest, "[^/]+") do
+        if seg == ".." then
+            return true
+        end
+    end
+    return false
+end
+
+local function join_path(base_dir, rel_path)
     local norm_rel = string.gsub(rel_path, "\\", "/")
-    if norm_rel:match("^%.%.") or norm_rel:match("/%.%./") or norm_rel:match("/%.%.$") or norm_rel:match("^[A-Za-z]:") then
+    if norm_rel:match("^[A-Za-z]:") or has_parent_segment(norm_rel) then
         util.fail("invalid_argument", "runtime 路径不允许越界穿越：" .. tostring(rel_path))
     end
-    if string.sub(norm_rel, 1, 1) == "/" or norm_rel:match("^[A-Za-z]+://") then
+    if not util.is_nonempty_string(base_dir) then
         return norm_rel
     end
-    local clean_base = string.gsub(base_dir, "/+$", "")
+    local clean_base = string.gsub(string.gsub(base_dir, "\\", "/"), "/+$", "")
+    if norm_rel:match("^[A-Za-z]+://") then
+        if clean_base == "" or string.sub(norm_rel, 1, #clean_base + 1) ~= (clean_base .. "/") then
+            util.fail("invalid_argument", "runtime 路径不允许跨根协议越界：" .. tostring(rel_path))
+        end
+        return norm_rel
+    end
+    if string.sub(norm_rel, 1, 1) == "/" then
+        if clean_base ~= "" and string.sub(norm_rel, 1, #clean_base + 1) == (clean_base .. "/") then
+            return norm_rel
+        end
+        util.fail("invalid_argument", "runtime 路径不允许绝对路径越界：" .. tostring(rel_path))
+    end
     local clean_rel = string.gsub(norm_rel, "^/+", "")
     if clean_base == "" then
         return "/" .. clean_rel
@@ -671,7 +694,12 @@ function M.compose_capabilities(options)
 
     -- World Events 及其可选桥接
     if en.world_events then
-        local we_opts = type(en.world_events) == "table" and util.deepcopy(en.world_events) or {}
+        local we_opts = {}
+        if type(en.world_events) == "table" then
+            for k, v in pairs(en.world_events) do
+                we_opts[k] = (k == "random") and v or util.deepcopy(v)
+            end
+        end
         if we_opts.random == nil and options.random ~= nil then
             we_opts.random = options.random
         end

@@ -75,13 +75,21 @@ function M.section_data(state, cap_name)
     return data
 end
 
--- 追加通用输出行，超出 OUTPUT_CAP 丢弃最旧行（对齐 kernel/state.lua:49-56）；不参与存档。
+-- 追加通用输出行，超出 OUTPUT_CAP 丢弃最旧行（单次 O(N) 移位，对齐 kernel/state.lua:49-56）；不参与存档。
 function M.append_output(state, lines)
-    for _, line in ipairs(lines) do
-        state.output[#state.output + 1] = line
+    local out = state.output
+    for i = 1, #lines do
+        out[#out + 1] = lines[i]
     end
-    while #state.output > M.OUTPUT_CAP do
-        table.remove(state.output, 1)
+    local overflow = #out - M.OUTPUT_CAP
+    if overflow > 0 then
+        local keep = M.OUTPUT_CAP
+        for i = 1, keep do
+            out[i] = out[i + overflow]
+        end
+        for i = #out, keep + 1, -1 do
+            out[i] = nil
+        end
     end
 end
 

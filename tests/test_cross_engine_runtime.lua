@@ -637,16 +637,48 @@ H.test("post-audit regressions: enable merge, godot path rules, shared.NIL, rt:l
     })
     H.falsy(pcall(rt_dup.load, rt_dup, "bad"))
 
-    -- 5. headless.fs_persistence 往返写入与覆盖保存
+    -- 5. headless.fs_persistence 往返写入、覆盖保存与非字符串负载拒绝
     local has_io = type(io) == "table" and type(io.open) == "function"
     local has_os_rm = type(os) == "table" and type(os.remove) == "function"
     if has_io and has_os_rm then
         local fp = headless.fs_persistence(".")
         local slot = "__tmp_gamecore_test_slot"
+        H.falsy(pcall(fp.save, slot, { bad = true }))
         fp.save(slot, '{"v":1}')
         H.eq('{"v":1}', fp.load(slot))
         fp.save(slot, '{"v":2}')
         H.eq('{"v":2}', fp.load(slot))
         fp.delete(slot)
     end
+
+    -- 6. love2d / defold 适配器路径穿越拒绝 & json.encode 上限 & net_sync future ack 钳制 & status_effects validate
+    local love2d = require("adapters.love2d.adapter")
+    local lsrc = love2d.content_source({ love = { filesystem = { read = function(p) return p end, write = function() return true end } } })
+    H.falsy(pcall(lsrc.read_text, "../secret.json"))
+    H.falsy(pcall(lsrc.read_text, "/abs.json"))
+    local json = require("kernel.multi.json")
+    H.falsy(pcall(json.encode, { a = 123456 }, { max_bytes = 5 }))
+    H.falsy(pcall(json.encode, { 1, 2, 3, 4 }, { max_nodes = 3 }))
+    local net_sync = require("kernel.multi.net_sync")
+    local c1 = net_sync.new_loopback_pair()
+    local rt_n = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "ack_clamp" } },
+        enable = { net_sync = { transport = c1, max_pending_inputs = 4 } },
+    })
+    rt_n:new_game()
+    local n = rt_n:capability("net_sync")
+    n:push_local_input(0.1, { x = 1 })
+    n:push_local_input(0.2, { x = 2 })
+    local kept = n:acknowledge_inputs(1)
+    kept[1].seq = 999 -- 修改返回副本不得污染内部 ring
+    H.eq(2, n:acknowledge_inputs(999) and n:last_acked_seq())
+    local fx_rt = headless.new_runtime({
+        content = {
+            game_config = { version = 1, gameId = "fx_val" },
+            status_effects = { plain = { stack_policy = "refresh" } },
+        },
+    })
+    fx_rt:new_game()
+    local fx = fx_rt:capability("status_effects")
+    H.truthy(fx:validate({ next_seq = 2, active = { { id = "plain", stacks = 1, permanent = false, remaining = 2, seq = 1, next_period_ticks = 1 } } }) ~= nil)
 end)

@@ -33,8 +33,11 @@ function M.content_source(options)
     local _, fs = get_love_fs(options)
     return {
         read_text = function(path)
-            local clean = (string.gsub(path, "^/+", ""))
-            local contents = fs.read(clean)
+            local norm = shared.validate_rel_path(path, "love2d.content_source path")
+            if string.sub(norm, 1, 1) == "/" or norm:match("^[A-Za-z]+://") then
+                util.fail("invalid_argument", "love2d.content_source 禁止绝对或协议路径：" .. tostring(path))
+            end
+            local contents = fs.read(norm)
             if not contents then
                 return nil
             end
@@ -67,10 +70,13 @@ function M.persistence(options)
             return type(data) == "string"
         end,
         save = function(slot, payload)
+            if type(payload) ~= "string" then
+                util.fail("invalid_argument", "love2d.persistence.save 需要字符串负载（请使用 save_format='json'），实际 " .. type(payload))
+            end
             if type(fs.createDirectory) == "function" then
                 fs.createDirectory(clean_dir)
             end
-            local ok = fs.write(slot_path(slot), tostring(payload))
+            local ok = fs.write(slot_path(slot), payload)
             return ok == true
         end,
         load = function(slot)

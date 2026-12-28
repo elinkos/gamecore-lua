@@ -159,6 +159,10 @@ local function classify_table(tbl, empty_table_as)
 end
 
 local function encode_value(value, opts, depth, seen)
+    opts.nodes = (opts.nodes or 0) + 1
+    if opts.nodes > opts.max_nodes then
+        util.fail("invalid_argument", "json.encode 节点数量超过上限 " .. tostring(opts.max_nodes))
+    end
     local tv = type(value)
     if tv == "nil" then
         return "null"
@@ -237,7 +241,11 @@ end
 
 function M.encode(value, options)
     local opts = normalize_options(options)
-    return encode_value(value, opts, 1, {})
+    local out = encode_value(value, opts, 1, {})
+    if #out > opts.max_bytes then
+        util.fail("invalid_argument", "json.encode 输出字节数超过上限 " .. tostring(opts.max_bytes))
+    end
+    return out
 end
 
 local function skip_ws(text, pos)

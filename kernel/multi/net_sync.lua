@@ -295,6 +295,8 @@ setup = function(ctx, opts)
     local pending_cap = opts.max_pending_inputs
     local entity_snapshots = {}
     local poll_scratch = {}
+    local dispatch_scratch = {}
+    local pump_depth = 0
     local channel_handlers = {}
     local next_handler_token = 1
 
@@ -385,14 +387,15 @@ setup = function(ctx, opts)
         local channel, fn = arg2(first, second, third)
         util.expect(channel ~= nil and channel == channel and type(fn) == "function",
             "net_sync:register_channel_handler 需要非 NaN 的 (channel, function)。")
-        local list = channel_handlers[channel]
-        if list == nil then
-            list = {}
-            channel_handlers[channel] = list
+        local bucket = channel_handlers[channel]
+        if bucket == nil then
+            bucket = { entries = {}, snap = nil, dirty = true }
+            channel_handlers[channel] = bucket
         end
         local token = next_handler_token
         next_handler_token = next_handler_token + 1
-        list[#list + 1] = { token = token, fn = fn }
+        bucket.entries[#bucket.entries + 1] = { token = token, fn = fn }
+        bucket.dirty = true
         local active = true
         return function()
             if not active then
@@ -403,10 +406,12 @@ setup = function(ctx, opts)
             if cur == nil then
                 return false
             end
-            for i = #cur, 1, -1 do
-                if cur[i].token == token then
-                    table.remove(cur, i)
-                    if #cur == 0 then
+            local entries = cur.entries
+            for i = #entries, 1, -1 do
+                if entries[i].token == token then
+                    table.remove(entries, i)
+                    cur.dirty = true
+                    if #entries == 0 then
                         channel_handlers[channel] = nil
                     end
                     return true
@@ -476,10 +481,11 @@ setup = function(ctx, opts)
         if not is_finite_int(ack_seq) or ack_seq < 0 then
             util.fail("invalid_argument", "net_sync:acknowledge_inputs 需要非负整数 ack_seq。")
         end
-        if ack_seq > last_acked_seq then
-            last_acked_seq = ack_seq
+        local effective_ack = math.min(ack_seq, next_input_seq)
+        if effective_ack > last_acked_seq then
+            last_acked_seq = effective_ack
         end
-        while pending_count > 0 and pending_ring[pending_head].seq <= ack_seq do
+        while pending_count > 0 and pending_ring[pending_head].seq <= effective_ack do
             pending_ring[pending_head] = nil
             pending_head = (pending_head % pending_cap) + 1
             pending_count = pending_count - 1
@@ -487,7 +493,12 @@ setup = function(ctx, opts)
         local kept = {}
         for i = 0, pending_count - 1 do
             local idx = ((pending_head - 1 + i) % pending_cap) + 1
-            kept[i + 1] = pending_ring[idx]
+            local f = pending_ring[idx]
+            kept[i + 1] = {
+                seq = f.seq,
+                timestamp = f.timestamp,
+                input = type(f.input) == "table" and util.deepcopy(f.input) or f.input,
+            }
         end
         return kept
     end
@@ -756,39 +767,63 @@ setup = function(ctx, opts)
             return 0
         end
 
-        -- 快照收到的包列表，防止监听器重入 pump() 覆写 poll_scratch
+        -- 快照收到的包列表，防止监听器重入 pump() 覆写 poll_scratch（非重入时复用 dispatch_scratch 零分配）
         local count = #packets
         if count == 0 then
             return 0
         end
-        local dispatched = {}
+        local reentrant = pump_depth > 0
+        pump_depth = pump_depth + 1
+        local dispatched = reentrant and {} or dispatch_scratch
         for i = 1, count do
             dispatched[i] = packets[i]
         end
+        if not reentrant then
+            for i = #dispatched, count + 1, -1 do
+                dispatched[i] = nil
+            end
+        end
 
-        for i = 1, count do
-            local pkt = dispatched[i]
-            if type(pkt) == "table" and pkt.channel ~= nil then
-                local handlers = channel_handlers[pkt.channel]
-                if handlers ~= nil and #handlers > 0 then
-                    local snap = {}
-                    for j = 1, #handlers do
-                        snap[j] = handlers[j].fn
-                    end
-                    for j = 1, #snap do
-                        snap[j](pkt)
+        local ok, err = pcall(function()
+            for i = 1, count do
+                local pkt = dispatched[i]
+                if type(pkt) == "table" and pkt.channel ~= nil then
+                    local bucket = channel_handlers[pkt.channel]
+                    if bucket ~= nil and #bucket.entries > 0 then
+                        if bucket.dirty or bucket.snap == nil then
+                            local entries = bucket.entries
+                            local snap = {}
+                            for j = 1, #entries do
+                                snap[j] = entries[j].fn
+                            end
+                            bucket.snap = snap
+                            bucket.dirty = false
+                        end
+                        local snap = bucket.snap
+                        for j = 1, #snap do
+                            snap[j](pkt)
+                        end
                     end
                 end
+                session_state.publish(session, "net_packet", pkt)
+                if type(pkt) == "table" and pkt.channel ~= nil then
+                    local ch = pkt.channel
+                    local ch_norm = (type(ch) == "number" and ch == 0) and 0 or ch
+                    local ch_key = (type(ch_norm) == "number" and is_finite(ch_norm) and math.floor(ch_norm) == ch_norm and math.abs(ch_norm) <= 9007199254740991)
+                        and string.format("%.0f", ch_norm)
+                        or tostring(ch_norm)
+                    session_state.publish(session, "net_channel_" .. ch_key, pkt)
+                end
             end
-            session_state.publish(session, "net_packet", pkt)
-            if type(pkt) == "table" and pkt.channel ~= nil then
-                local ch = pkt.channel
-                local ch_norm = (type(ch) == "number" and ch == 0) and 0 or ch
-                local ch_key = (type(ch_norm) == "number" and is_finite(ch_norm) and math.floor(ch_norm) == ch_norm and math.abs(ch_norm) <= 9007199254740991)
-                    and string.format("%.0f", ch_norm)
-                    or tostring(ch_norm)
-                session_state.publish(session, "net_channel_" .. ch_key, pkt)
+        end)
+        if not reentrant then
+            for i = count, 1, -1 do
+                dispatched[i] = nil
             end
+        end
+        pump_depth = pump_depth - 1
+        if not ok then
+            error(err, 0)
         end
         return count
     end

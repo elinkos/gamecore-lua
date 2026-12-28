@@ -68,11 +68,9 @@ function M.fs_content_source(base_dir)
     local clean_base = base_dir and (string.gsub(base_dir, "[/\\]+$", "")) or nil
     return {
         read_text = function(path)
-            util.expect(util.is_nonempty_string(path), "headless.fs_content_source.read_text 需要非空字符串路径。")
-            local norm = string.gsub(path, "\\", "/")
-            norm = (string.gsub(norm, "^/+", ""))
-            if norm == "" or norm:match("^[A-Za-z]:") or norm:match("^%.%.") or norm:match("/%.%./") or norm:match("/%.%.$") then
-                util.fail("invalid_argument", "headless.fs_content_source 禁止路径穿越：" .. tostring(path))
+            local norm = shared.validate_rel_path(path, "headless.fs_content_source")
+            if string.sub(norm, 1, 1) == "/" or norm:match("^[A-Za-z]+://") then
+                util.fail("invalid_argument", "headless.fs_content_source 禁止绝对或协议路径：" .. tostring(path))
             end
             local full = clean_base and (clean_base .. "/" .. norm) or norm
             local f = io.open(full, "rb")
@@ -110,8 +108,11 @@ function M.fs_persistence(save_dir)
             return false
         end,
         save = function(slot, payload)
+            if type(payload) ~= "string" then
+                util.fail("invalid_argument", "headless.fs_persistence.save 需要字符串负载（请使用 save_format='json'），实际 " .. type(payload))
+            end
             local target = path_for(slot)
-            local data = tostring(payload)
+            local data = payload
             local can_rename = type(os) == "table" and type(os.rename) == "function"
             if not can_rename then
                 local f, err = io.open(target, "wb")

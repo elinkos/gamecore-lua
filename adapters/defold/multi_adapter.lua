@@ -35,7 +35,8 @@ function M.content_source(options)
     local sys_api, json_api = get_env_api(options)
     return {
         read_text = function(path)
-            local text = sys_api.load_resource(path)
+            local norm = shared.validate_rel_path(path, "defold.multi_adapter.content_source path")
+            local text = sys_api.load_resource(norm)
             return text
         end,
         json = type(json_api) == "table" and json_api or nil,

@@ -17,8 +17,10 @@ local function is_finite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
 end
 
+local MAX_SAFE_INT = 9007199254740991
+
 local function is_finite_int(n)
-    return is_finite(n) and math.floor(n) == n
+    return is_finite(n) and math.floor(n) == n and math.abs(n) <= MAX_SAFE_INT
 end
 
 local function normalize_opts(options)
@@ -315,6 +317,11 @@ setup = function(ctx, opts)
         for i, item in ipairs(data.tasks) do
             if not util.is_table(item) or not util.is_nonempty_string(item.id) then
                 return string.format("simulation.tasks[%d].id 必须是非空字符串。", i)
+            end
+            for tk in pairs(item) do
+                if tk ~= "id" and tk ~= "due_tick" and tk ~= "interval_ticks" and tk ~= "priority" then
+                    return string.format("simulation.tasks[%d] 含未知键：%s。", i, tostring(tk))
+                end
             end
             if seen[item.id] then
                 return string.format("simulation.tasks[%d].id 重复：%s。", i, item.id)

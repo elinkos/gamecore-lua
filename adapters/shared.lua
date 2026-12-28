@@ -1,8 +1,29 @@
 -- adapters/shared.lua -- 多引擎适配器共享的 runtime.new_runtime 参数转发器，避免各端表字段漂移。
 
+local util = require("kernel.util")
+
 local M = {}
 
 M.NIL = {}
+
+function M.validate_rel_path(path, label)
+    util.expect(util.is_nonempty_string(path), label .. " 必须是非空字符串。")
+    local norm = string.gsub(path, "\\", "/")
+    if norm:match("^[A-Za-z]:") then
+        util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
+    end
+    local rest = norm
+    local scheme_end = norm:match("^[A-Za-z]+://()")
+    if scheme_end then
+        rest = string.sub(norm, scheme_end)
+    end
+    for seg in string.gmatch(rest, "[^/]+") do
+        if seg == ".." then
+            util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
+        end
+    end
+    return norm
+end
 
 function M.forward_runtime_options(options, overrides)
     local opts = options or {}
