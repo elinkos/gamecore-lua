@@ -116,7 +116,66 @@ local function escape_char(ch)
     return ch
 end
 
+-- 严格校验 RFC 3629 UTF-8 字节序列（兼容 Lua 5.1..5.5 / LuaJIT，零 bit 库依赖）。
+local function validate_utf8(str, label)
+    if not string.find(str, "[\128-\255]") then
+        return
+    end
+    local len = #str
+    local i = 1
+    while i <= len do
+        local b1 = string.byte(str, i)
+        if b1 < 0x80 then
+            i = i + 1
+        elseif b1 >= 0xC2 and b1 <= 0xDF then
+            local b2 = string.byte(str, i + 1)
+            if not b2 or b2 < 0x80 or b2 > 0xBF then
+                util.fail("invalid_argument", label .. ": 非法 2 字节 UTF-8 序列 @" .. tostring(i))
+            end
+            i = i + 2
+        elseif b1 >= 0xE0 and b1 <= 0xEF then
+            local b2, b3 = string.byte(str, i + 1, i + 2)
+            if not b2 or not b3 or b3 < 0x80 or b3 > 0xBF then
+                util.fail("invalid_argument", label .. ": 非法 3 字节 UTF-8 序列 @" .. tostring(i))
+            end
+            if b1 == 0xE0 then
+                if b2 < 0xA0 or b2 > 0xBF then
+                    util.fail("invalid_argument", label .. ": 过长 3 字节 UTF-8 序列 @" .. tostring(i))
+                end
+            elseif b1 == 0xED then
+                -- 禁止 UTF-16 代理区 U+D800..U+DFFF
+                if b2 < 0x80 or b2 > 0x9F then
+                    util.fail("invalid_argument", label .. ": UTF-8 不允许代理项码点 @" .. tostring(i))
+                end
+            elseif b2 < 0x80 or b2 > 0xBF then
+                util.fail("invalid_argument", label .. ": 非法 3 字节 UTF-8 续字节 @" .. tostring(i))
+            end
+            i = i + 3
+        elseif b1 >= 0xF0 and b1 <= 0xF4 then
+            local b2, b3, b4 = string.byte(str, i + 1, i + 3)
+            if not b2 or not b3 or not b4 or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then
+                util.fail("invalid_argument", label .. ": 非法 4 字节 UTF-8 序列 @" .. tostring(i))
+            end
+            if b1 == 0xF0 then
+                if b2 < 0x90 or b2 > 0xBF then
+                    util.fail("invalid_argument", label .. ": 过长 4 字节 UTF-8 序列 @" .. tostring(i))
+                end
+            elseif b1 == 0xF4 then
+                if b2 < 0x80 or b2 > 0x8F then
+                    util.fail("invalid_argument", label .. ": UTF-8 码点超过 U+10FFFF @" .. tostring(i))
+                end
+            elseif b2 < 0x80 or b2 > 0xBF then
+                util.fail("invalid_argument", label .. ": 非法 4 字节 UTF-8 续字节 @" .. tostring(i))
+            end
+            i = i + 4
+        else
+            util.fail("invalid_argument", label .. ": 非法 UTF-8 起始字节 @" .. tostring(i))
+        end
+    end
+end
+
 local function encode_string(str)
+    validate_utf8(str, "json.encode")
     if not string.find(str, '[%c"\\]') then
         return '"' .. str .. '"'
     end
@@ -275,13 +334,17 @@ local function parse_string(text, pos)
         end
         local ch = string.sub(text, hit, hit)
         if ch == '"' then
+            local decoded
             if out == nil then
-                return string.sub(text, start, hit - 1), hit + 1
+                decoded = string.sub(text, start, hit - 1)
+            else
+                if hit > start then
+                    out[#out + 1] = string.sub(text, start, hit - 1)
+                end
+                decoded = table.concat(out)
             end
-            if hit > start then
-                out[#out + 1] = string.sub(text, start, hit - 1)
-            end
-            return table.concat(out), hit + 1
+            validate_utf8(decoded, "json.decode")
+            return decoded, hit + 1
         elseif ch == "\\" then
             if out == nil then
                 out = {}
@@ -368,6 +431,9 @@ local function parse_array(text, pos, opts, depth)
     while true do
         local val
         val, pos = parse_value(text, skip_ws(text, pos), opts, depth + 1)
+        if val == nil then
+            util.fail("invalid_argument", "json.decode: 数组不支持 null 元素（Lua 数组不能含 nil 空洞） @" .. tostring(pos))
+        end
         out[idx] = val
         idx = idx + 1
         pos = skip_ws(text, pos)

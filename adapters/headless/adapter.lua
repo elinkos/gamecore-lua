@@ -90,11 +90,7 @@ function M.fs_persistence(save_dir)
     end
     local clean_dir = (string.gsub(save_dir or ".", "[/\\]+$", ""))
     local function path_for(slot)
-        local raw = tostring(slot)
-        if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
-            util.fail("invalid_argument", "headless.fs_persistence 存档槽位名非法：" .. raw)
-        end
-        local safe = (string.gsub(raw, "[^%w_%-]", "_"))
+        local safe = shared.validate_slot(slot, "headless.fs_persistence")
         return clean_dir .. "/save_" .. safe .. ".json"
     end
     local tmp_seq = 0

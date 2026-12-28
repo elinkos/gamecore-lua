@@ -53,11 +53,7 @@ function M.persistence(options)
     local clean_dir = (string.gsub(save_dir, "/+$", ""))
 
     local function slot_path(slot)
-        local raw = tostring(slot)
-        if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
-            util.fail("invalid_argument", "love2d.adapter 存档槽位名非法：" .. raw)
-        end
-        local safe = (string.gsub(raw, "[^%w_%-]", "_"))
+        local safe = shared.validate_slot(slot, "love2d.adapter")
         return clean_dir .. "/" .. safe .. ".json"
     end
 

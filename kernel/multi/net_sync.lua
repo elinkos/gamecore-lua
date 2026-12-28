@@ -590,67 +590,97 @@ setup = function(ctx, opts)
             hp = snap.hp,
             max_hp = snap.max_hp,
         }
-        local list = entity_snapshots[entity_id]
-        if list == nil then
-            list = {}
-            entity_snapshots[entity_id] = list
+        local ring = entity_snapshots[entity_id]
+        local cap = opts.max_snapshots_per_entity
+        if ring == nil then
+            ring = { buf = { entry }, head = 1, count = 1 }
+            entity_snapshots[entity_id] = ring
+            return
         end
 
-        if #list == 0 or server_time > list[#list].server_time then
-            list[#list + 1] = entry
-        else
-            local inserted = false
-            for i = #list, 1, -1 do
-                if math.abs(list[i].server_time - server_time) < 1e-9 then
-                    list[i] = entry
+        local buf = ring.buf
+        local head = ring.head
+        local count = ring.count
+        local newest_idx = ((head - 1 + count - 1) % cap) + 1
+        local newest = buf[newest_idx]
+
+        -- 稳态顺序到达 O(1) 环形追加与覆盖最旧项，零 table.remove 搬移
+        if count == 0 or server_time > newest.server_time then
+            if count == cap then
+                buf[head] = entry
+                ring.head = (head % cap) + 1
+            else
+                local tail_idx = ((head - 1 + count) % cap) + 1
+                buf[tail_idx] = entry
+                ring.count = count + 1
+            end
+            return
+        end
+
+        -- 乱序插入 / 同时间戳覆盖（仅罕见乱序包触发，受限于 cap）
+        local temp = {}
+        local inserted = false
+        for i = 0, count - 1 do
+            local cur = buf[((head - 1 + i) % cap) + 1]
+            if not inserted and math.abs(cur.server_time - server_time) < 1e-9 then
+                temp[#temp + 1] = entry
+                inserted = true
+            else
+                if not inserted and server_time < cur.server_time then
+                    temp[#temp + 1] = entry
                     inserted = true
-                    break
-                elseif list[i].server_time < server_time then
-                    table.insert(list, i + 1, entry)
-                    inserted = true
-                    break
                 end
-            end
-            if not inserted then
-                table.insert(list, 1, entry)
+                temp[#temp + 1] = cur
             end
         end
-
-        while #list > opts.max_snapshots_per_entity do
-            table.remove(list, 1)
+        if not inserted then
+            temp[#temp + 1] = entry
         end
+        local start_idx = #temp > cap and (#temp - cap + 1) or 1
+        local new_count = #temp - start_idx + 1
+        for i = 1, cap do
+            buf[i] = nil
+        end
+        for i = 1, new_count do
+            buf[i] = temp[start_idx + i - 1]
+        end
+        ring.head = 1
+        ring.count = new_count
     end
 
     function handle.sample_entity(first, second, third)
         local entity_id, render_time = arg2(first, second, third)
-        local list = entity_snapshots[entity_id]
-        if list == nil or #list == 0 then
+        local ring = entity_snapshots[entity_id]
+        if ring == nil or ring.count == 0 then
             return nil
         end
+        local buf = ring.buf
+        local head = ring.head
+        local n = ring.count
+        local cap = opts.max_snapshots_per_entity
         local t = render_time == nil and handle.render_time() or render_time
         if not is_finite(t) then
             util.fail("invalid_argument", "net_sync:sample_entity render_time 必须是有限数。")
         end
-        if #list == 1 or t <= list[1].server_time then
-            local s = list[1]
+        local first_s = buf[head]
+        if n == 1 or t <= first_s.server_time then
             return {
                 entity_id = entity_id,
-                x = s.x,
-                y = s.y,
-                z = s.z,
-                yaw = s.yaw,
-                state_flags = s.state_flags,
-                hp = s.hp,
-                max_hp = s.max_hp,
+                x = first_s.x,
+                y = first_s.y,
+                z = first_s.z,
+                yaw = first_s.yaw,
+                state_flags = first_s.state_flags,
+                hp = first_s.hp,
+                max_hp = first_s.max_hp,
                 extrapolated = false,
             }
         end
 
-        local n = #list
-        local last = list[n]
+        local last = buf[((head - 1 + n - 1) % cap) + 1]
         if t >= last.server_time then
             local dt = t - last.server_time
-            local prev = list[n - 1]
+            local prev = buf[((head - 1 + n - 2) % cap) + 1]
             local span = last.server_time - prev.server_time
             if dt <= 1e-9 or span <= 1e-6 or opts.max_extrapolation <= 0 then
                 return {
@@ -680,9 +710,9 @@ setup = function(ctx, opts)
             }
         end
 
-        for i = 1, n - 1 do
-            local a = list[i]
-            local b = list[i + 1]
+        for i = 0, n - 2 do
+            local a = buf[((head - 1 + i) % cap) + 1]
+            local b = buf[((head - 1 + i + 1) % cap) + 1]
             if t >= a.server_time and t <= b.server_time then
                 local span = b.server_time - a.server_time
                 local alpha = span <= 1e-9 and 1 or clamp((t - a.server_time) / span, 0, 1)
@@ -711,11 +741,18 @@ setup = function(ctx, opts)
         if not is_finite(max_silent) or max_silent < 0 then
             util.fail("invalid_argument", "net_sync:prune_entities max_silent_seconds 必须是非负有限数。")
         end
+        local cap = opts.max_snapshots_per_entity
         local removed = 0
-        for eid, list in pairs(entity_snapshots) do
-            if #list == 0 or (now_server_t - list[#list].server_time) > max_silent then
+        for eid, ring in pairs(entity_snapshots) do
+            if ring.count == 0 then
                 entity_snapshots[eid] = nil
                 removed = removed + 1
+            else
+                local newest = ring.buf[((ring.head - 1 + ring.count - 1) % cap) + 1]
+                if (now_server_t - newest.server_time) > max_silent then
+                    entity_snapshots[eid] = nil
+                    removed = removed + 1
+                end
             end
         end
         return removed

@@ -415,6 +415,9 @@ setup = function(ctx, opts)
                 eff_max = eff_max == nil and ref_max or math.min(eff_max, ref_max)
             end
         end
+        if spec.min ~= nil and eff_max ~= nil and eff_max < spec.min then
+            eff_max = spec.min
+        end
         if eff_max ~= nil and v > eff_max then
             v = eff_max
         end
@@ -615,7 +618,7 @@ setup = function(ctx, opts)
         end
 
         for _, cost in ipairs(def.costs) do
-            if attr_specs[cost.attr] == nil or handle.get_attr_current(cost.attr) + 1e-9 < cost.amount then
+            if attr_specs[cost.attr] == nil or handle.get_attr_base(cost.attr) + 1e-9 < cost.amount then
                 return { ok = false, reason = "insufficient_cost", detail = cost.attr }
             end
         end

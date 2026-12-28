@@ -25,6 +25,15 @@ function M.validate_rel_path(path, label)
     return norm
 end
 
+function M.validate_slot(slot, label)
+    util.expect(type(slot) == "string" or type(slot) == "number", label .. " 必须是字符串或数字。")
+    local raw = tostring(slot)
+    if raw == "" or raw == "." or raw == ".." or not raw:match("^[A-Za-z0-9_%-]+$") then
+        util.fail("invalid_argument", label .. " 槽位名非法（仅允许字母、数字、下划线与连字符）：" .. raw)
+    end
+    return raw
+end
+
 function M.forward_runtime_options(options, overrides)
     local opts = options or {}
     local ov = overrides or {}

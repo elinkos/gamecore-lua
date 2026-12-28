@@ -53,11 +53,7 @@ function M.logger(bridge)
 end
 
 local function sanitize_slot(slot)
-    local raw = tostring(slot)
-    if raw == "" or raw == "." or raw == ".." or raw:find("..", 1, true) ~= nil then
-        util.fail("invalid_argument", "存档槽位名非法：" .. raw)
-    end
-    return (string.gsub(raw, "[^%w_%-]", "_"))
+    return shared.validate_slot(slot, "godot.persistence")
 end
 
 function M.content_source(bridge, content_root)

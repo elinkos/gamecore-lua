@@ -681,4 +681,52 @@ H.test("post-audit regressions: enable merge, godot path rules, shared.NIL, rt:l
     fx_rt:new_game()
     local fx = fx_rt:capability("status_effects")
     H.truthy(fx:validate({ next_seq = 2, active = { { id = "plain", stacks = 1, permanent = false, remaining = 2, seq = 1, next_period_ticks = 1 } } }) ~= nil)
+
+    -- 7. 破坏性重构契约：严格槽位白名单、严格 UTF-8、数组 null 拒绝、GAS base 消耗校验与快照环形绕回
+    local fp_strict = headless.fs_persistence(".")
+    H.falsy(pcall(fp_strict.exists, "a/b"))
+    H.falsy(pcall(fp_strict.exists, "a:b"))
+    H.falsy(pcall(fp_strict.exists, "slot.1"))
+    H.falsy(pcall(json.decode, '{"s":"\192\175"}')) -- 过长 UTF-8
+    H.falsy(pcall(json.decode, '{"s":"\237\160\128"}')) -- UTF-8 代理项
+    H.falsy(pcall(json.encode, "\255")) -- 非法 UTF-8 编码
+    H.falsy(pcall(json.decode, '[1,null,3]')) -- 拒绝稀疏数组 null
+
+    -- net_sync 快照环形缓冲绕回与乱序覆盖
+    local c2 = net_sync.new_loopback_pair()
+    local rt_ring = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "ring_wrap" } },
+        enable = { net_sync = { transport = c2, max_snapshots_per_entity = 3 } },
+    })
+    rt_ring:new_game()
+    local nr = rt_ring:capability("net_sync")
+    nr:ingest_snapshot(7, 1.0, { x = 1, y = 0 })
+    nr:ingest_snapshot(7, 2.0, { x = 2, y = 0 })
+    nr:ingest_snapshot(7, 3.0, { x = 3, y = 0 })
+    nr:ingest_snapshot(7, 4.0, { x = 4, y = 0 }) -- 绕回淘汰 t=1.0
+    nr:ingest_snapshot(7, 2.5, { x = 2.5, y = 0 }) -- 乱序插入，保持 2.5/3.0/4.0
+    H.eq(2.5, nr:sample_entity(7, 2.0).x)
+    H.eq(3.5, nr:sample_entity(7, 3.5).x)
+
+    -- GAS 消耗严格校验 base（增益不制造免费白嫖）
+    local rt_gas = headless.new_runtime({
+        content = {
+            game_config = { version = 1, gameId = "gas_base_cost" },
+            status_effects = {
+                mp_buff = { stack_policy = "refresh", modifiers = { { stat = "mp", op = "flat", value = 50 } } },
+            },
+            abilities = {
+                attributes = { mp = { base = 0, min = 0, max = 100 } },
+                abilities = { bolt = { costs = { { attr = "mp", amount = 20 } } } },
+            },
+        },
+    })
+    rt_gas:new_game()
+    rt_gas:capability("status_effects"):apply("mp_buff", 5)
+    local ab = rt_gas:capability("abilities")
+    H.eq(50, ab:get_attr_current("mp"))
+    H.eq(0, ab:get_attr_base("mp"))
+    local res = ab:activate("bolt")
+    H.falsy(res.ok)
+    H.eq("insufficient_cost", res.reason)
 end)
