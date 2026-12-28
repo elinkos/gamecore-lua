@@ -380,6 +380,7 @@ local function parse_object(text, pos, opts, depth)
     end
     pos = skip_ws(text, pos + 1)
     local out = {}
+    local seen_keys = opts.reject_duplicate_keys and {} or nil
     if string.sub(text, pos, pos) == "}" then
         return out, pos + 1
     end
@@ -396,8 +397,11 @@ local function parse_object(text, pos, opts, depth)
         end
         local val
         val, pos = parse_value(text, skip_ws(text, pos + 1), opts, depth + 1)
-        if opts.reject_duplicate_keys and out[key] ~= nil then
-            util.fail("invalid_argument", "json.decode: 对象包含重复键 '" .. tostring(key) .. "' @" .. tostring(pos))
+        if seen_keys ~= nil then
+            if seen_keys[key] then
+                util.fail("invalid_argument", "json.decode: 对象包含重复键 '" .. tostring(key) .. "' @" .. tostring(pos))
+            end
+            seen_keys[key] = true
         end
         out[key] = val
         pos = skip_ws(text, pos)

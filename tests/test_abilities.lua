@@ -571,3 +571,104 @@ H.test("iteration2: json 安全上限、重复键拒绝与 net_sync 环形缓冲
     H.eq(1, direct_hits)
     H.eq(2, ch_events)
 end)
+
+H.test("post-audit regressions: duplicate null json key, confirm_execution guards, -0.0/NaN net_sync, session token, trigger_on_apply", function()
+    local json = require("kernel.multi.json")
+    local net_sync = require("kernel.multi.net_sync")
+    local session_state = require("kernel.multi.session_state")
+    local headless = require("adapters.headless.adapter")
+
+    -- 1. json reject_duplicate_keys 必须拦截首值为 null 的重复键
+    H.falsy(pcall(json.decode, '{"a":null,"a":1}', { reject_duplicate_keys = true }))
+    H.falsy(pcall(json.decode, '{"a":null,"a":null}', { reject_duplicate_keys = true }))
+    H.truthy(pcall(json.decode, '{"a":null,"b":1}', { reject_duplicate_keys = true }))
+
+    -- 2. confirm_execution 必须拒绝未激活 / 非 active 阶段 / 重复确认
+    local rt_ab = headless.new_runtime({
+        content = {
+            game_config = { version = 1, gameId = "confirm_guard" },
+            abilities = {
+                attributes = {},
+                abilities = {
+                    swing = { startup_ticks = 1, active_ticks = 2, recovery_ticks = 1 },
+                },
+            },
+        },
+    })
+    rt_ab:new_game()
+    local ab = rt_ab:capability("abilities")
+    H.falsy(pcall(ab.confirm_execution, ab, "swing")) -- 未激活
+    H.truthy(ab:activate("swing").ok)
+    H.falsy(pcall(ab.confirm_execution, ab, "swing")) -- startup 阶段
+    ab:tick(1)
+    H.truthy(pcall(ab.confirm_execution, ab, "swing")) -- active 阶段首次确认
+    H.falsy(pcall(ab.confirm_execution, ab, "swing")) -- 重复确认拒绝
+
+    -- 3. net_sync -0.0 通道归一、NaN 拒绝与 bind_transport 断开旧传输
+    local c1, s1 = net_sync.new_loopback_pair()
+    local c2 = net_sync.new_loopback_pair()
+    local ch0_events = 0
+    local rt_net = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "net_negzero" } },
+        enable = { net_sync = { transport = c1 } },
+        listeners = {
+            function(ev)
+                if ev == "net_channel_0" then ch0_events = ch0_events + 1 end
+            end,
+        },
+    })
+    rt_net:new_game()
+    local net = rt_net:capability("net_sync")
+    H.falsy(pcall(net.register_channel_handler, net, 0 / 0, function() end))
+    local h0 = 0
+    net:register_channel_handler(0, function() h0 = h0 + 1 end)
+    net:connect("127.0.0.1:9000")
+    s1:send(-0.0, { ok = true }, true)
+    net:pump(0.1)
+    H.eq(1, h0)
+    H.eq(1, ch0_events)
+    net:bind_transport(c2)
+    H.eq("disconnected", c1:state())
+
+    -- 4. session_state 同一函数重复注册时，解绑第一个只移除第一个
+    local st = session_state.new()
+    local calls = 0
+    local fn = function() calls = calls + 1 end
+    local u1 = session_state.on_event(st, fn)
+    local u2 = session_state.on_event(st, fn)
+    H.truthy(u1())
+    H.falsy(u1())
+    session_state.publish(st, "ping", {})
+    H.eq(1, calls)
+    H.truthy(u2())
+    session_state.publish(st, "ping", {})
+    H.eq(1, calls)
+
+    -- 5. status_effects 首次 apply trigger_on_apply 回调内若移除自身，应返回 0 栈
+    local fx
+    local rt_fx = headless.new_runtime({
+        content = {
+            game_config = { version = 1, gameId = "fx_rm_self" },
+            status_effects = {
+                pulse = {
+                    stack_policy = "stack",
+                    max_stacks = 3,
+                    period_ticks = 2,
+                    periodic_attr = "hp",
+                    periodic_delta = -5,
+                    trigger_on_apply = true,
+                },
+            },
+        },
+        listeners = {
+            function(ev, p)
+                if ev == "status_effect_periodic" and p.effect_id == "pulse" and fx ~= nil then
+                    fx:remove("pulse")
+                end
+            end,
+        },
+    })
+    rt_fx:new_game()
+    fx = rt_fx:capability("status_effects")
+    H.eq(0, fx:apply("pulse", 5))
+end)

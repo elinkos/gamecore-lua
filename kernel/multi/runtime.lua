@@ -263,105 +263,108 @@ local function copy_enable_map(tbl)
 end
 
 local function resolve_enable_flags(options, content)
+    local gc = type(content) == "table" and content.game_config or nil
+    local c = content or {}
+    local e
+    local explicit_base = false
     if options.enable ~= nil then
         if type(options.enable) ~= "table" then
             util.fail("invalid_argument", "runtime options.enable 必须是表或 nil。")
         end
-        return copy_enable_map(options.enable)
-    end
-    local gc = type(content) == "table" and content.game_config or nil
-    local gc_caps = cfg_pick(gc, "capabilities")
-    if type(gc_caps) == "table" then
-        return copy_enable_map(gc_caps)
+        e = copy_enable_map(options.enable)
+        explicit_base = true
+    else
+        local gc_caps = cfg_pick(gc, "capabilities")
+        if type(gc_caps) == "table" then
+            e = copy_enable_map(gc_caps)
+            explicit_base = true
+        end
     end
 
-    local e = {}
-    local c = content or {}
-    if c.wallet ~= nil then e.wallet = true end
-    if c.inventory ~= nil then e.inventory = true end
-    if c.shop ~= nil then e.shop = true; e.wallet = true; e.inventory = true end
-    if c.chest ~= nil then e.chest = true; e.wallet = true; e.inventory = true end
-    if e.wallet or e.inventory then
-        e.transact = true
-        e.rules = true
+    if e == nil then
+        e = {}
+        if c.wallet ~= nil then e.wallet = true end
+        if c.inventory ~= nil then e.inventory = true end
+        if c.shop ~= nil then e.shop = true; e.wallet = true; e.inventory = true end
+        if c.chest ~= nil then e.chest = true; e.wallet = true; e.inventory = true end
+        if e.wallet or e.inventory then
+            e.transact = true
+            e.rules = true
+        end
+        if c.story_segments ~= nil then e.story = true end
+        if c.mud_rooms ~= nil then e.mud = true end
+        if c.world_zones ~= nil or c.world_maps ~= nil then e.map = true end
+        if c.world_events ~= nil then e.world_events = true end
+        if c.battle ~= nil then e.battle = true end
+        if c.localization ~= nil then e.localization = true end
+        if c.status_effects ~= nil then e.status_effects = true end
+        if c.abilities ~= nil then e.abilities = true end
     end
-    if c.story_segments ~= nil then e.story = true end
-    if c.mud_rooms ~= nil then e.mud = true end
-    if c.world_zones ~= nil or c.world_maps ~= nil then e.map = true end
-    if c.world_events ~= nil then e.world_events = true end
-    if c.battle ~= nil then e.battle = true end
-    if c.localization ~= nil then e.localization = true end
-    if c.status_effects ~= nil then e.status_effects = true end
-    if c.abilities ~= nil then e.abilities = true end
+
     if options.enable_abilities == false then
         e.abilities = nil
     else
-        local ab_cfg
-        if options.abilities ~= nil then
-            ab_cfg = options.abilities
-        else
-            ab_cfg = cfg_pick(gc, "abilities", "abilitiesConfig")
-        end
+        local ab_cfg = options.abilities ~= nil and options.abilities or (not explicit_base and cfg_pick(gc, "abilities", "abilitiesConfig") or nil)
         if ab_cfg ~= nil then
             e.abilities = ab_cfg
-        elseif options.enable_abilities or cfg_pick(gc, "enableAbilities", "enable_abilities") then
-            e.abilities = true
+        elseif options.enable_abilities == true or (not explicit_base and cfg_pick(gc, "enableAbilities", "enable_abilities")) then
+            e.abilities = e.abilities or true
         end
     end
-    if c.quests ~= nil then e.quests = true end
+    if not explicit_base and c.quests ~= nil then e.quests = true end
     if options.enable_simulation == false then
         e.simulation = nil
     else
-        local sim_cfg = options.simulation ~= nil and options.simulation or cfg_pick(gc, "simulation", "simulationConfig")
+        local sim_cfg = options.simulation ~= nil and options.simulation or (not explicit_base and cfg_pick(gc, "simulation", "simulationConfig") or nil)
         if sim_cfg ~= nil then
             e.simulation = sim_cfg
-        elseif options.enable_simulation or cfg_pick(gc, "enableSimulation", "enable_simulation") then
-            e.simulation = true
+        elseif options.enable_simulation == true or (not explicit_base and cfg_pick(gc, "enableSimulation", "enable_simulation")) then
+            e.simulation = e.simulation or true
         end
     end
     if options.enable_utility_ai == false then
         e.utility_ai = nil
     else
-        local ai_cfg = options.utility_ai ~= nil and options.utility_ai or cfg_pick(gc, "utilityAi", "utility_ai")
+        local ai_cfg = options.utility_ai ~= nil and options.utility_ai or (not explicit_base and cfg_pick(gc, "utilityAi", "utility_ai") or nil)
         if ai_cfg ~= nil then
             e.utility_ai = ai_cfg
-        elseif options.enable_utility_ai or cfg_pick(gc, "enableUtilityAi", "enable_utility_ai") then
-            e.utility_ai = true
+        elseif options.enable_utility_ai == true or (not explicit_base and cfg_pick(gc, "enableUtilityAi", "enable_utility_ai")) then
+            e.utility_ai = e.utility_ai or true
         end
     end
     if options.enable_net_sync == false then
         e.net_sync = nil
     else
-        local net_cfg
-        if options.net_sync ~= nil then
-            net_cfg = options.net_sync
-        else
-            net_cfg = cfg_pick(gc, "netSync", "net_sync")
-        end
+        local net_cfg = options.net_sync ~= nil and options.net_sync or (not explicit_base and cfg_pick(gc, "netSync", "net_sync") or nil)
         if net_cfg ~= nil then
             e.net_sync = net_cfg
-        elseif options.enable_net_sync or cfg_pick(gc, "enableNetSync", "enable_net_sync") or options.net_transport ~= nil then
-            e.net_sync = true
+        elseif options.enable_net_sync == true
+            or (not explicit_base and cfg_pick(gc, "enableNetSync", "enable_net_sync"))
+            or options.net_transport ~= nil then
+            e.net_sync = e.net_sync or true
         end
     end
     if options.enable_time_keys == false then
         e.time_keys = nil
-        if options.enable_clock or cfg_pick(gc, "enableClock", "enable_clock")
-            or cfg_pick(gc, "postStorySandboxElapsedYears") ~= nil then
+        if options.enable_clock == true
+            or (not explicit_base and (cfg_pick(gc, "enableClock", "enable_clock") or cfg_pick(gc, "postStorySandboxElapsedYears") ~= nil)) then
             e.clock = true
         end
-    elseif c.time_keys ~= nil or options.enable_time_keys or cfg_pick(gc, "enableTimeKeys", "enable_time_keys") then
+    elseif options.enable_time_keys == true
+        or (not explicit_base and (c.time_keys ~= nil or cfg_pick(gc, "enableTimeKeys", "enable_time_keys"))) then
         e.clock = true
         e.time_keys = true
-    elseif options.enable_clock or cfg_pick(gc, "enableClock", "enable_clock")
-        or cfg_pick(gc, "postStorySandboxElapsedYears") ~= nil then
+    elseif options.enable_clock == true
+        or (not explicit_base and (cfg_pick(gc, "enableClock", "enable_clock") or cfg_pick(gc, "postStorySandboxElapsedYears") ~= nil)) then
         e.clock = true
+    elseif options.enable_clock == false then
+        e.clock = nil
     end
-    if options.world_event_story_mapping ~= nil
-        or cfg_pick(gc, "worldEventStoryMapping", "world_event_story_mapping") ~= nil then
+    if options.world_event_story_mapping ~= nil then
+        e.world_events_story = { mapping = options.world_event_story_mapping }
+    elseif not explicit_base and cfg_pick(gc, "worldEventStoryMapping", "world_event_story_mapping") ~= nil then
         e.world_events_story = {
-            mapping = options.world_event_story_mapping
-                or cfg_pick(gc, "worldEventStoryMapping", "world_event_story_mapping"),
+            mapping = cfg_pick(gc, "worldEventStoryMapping", "world_event_story_mapping"),
         }
     end
     return e
@@ -1044,7 +1047,12 @@ function M.new_runtime(options)
         end
         local record
         if type(raw) == "string" then
-            local ok, decoded = pcall(json_port.decode, raw)
+            local ok, decoded
+            if json_port.decode == json_codec.decode then
+                ok, decoded = pcall(json_port.decode, raw, { reject_duplicate_keys = true })
+            else
+                ok, decoded = pcall(json_port.decode, raw)
+            end
             if not ok or type(decoded) ~= "table" then
                 util.fail("save_invalid", "存档 JSON 解析失败（slot=" .. slot .. "）："
                     .. tostring(type(decoded) == "table" and decoded.message or decoded))

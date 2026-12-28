@@ -328,6 +328,8 @@ setup = function(ctx)
         })
         if def.period_ticks > 0 and def.trigger_on_apply then
             emit_periodic(def, created)
+            local cur = s.active[effect_id]
+            return cur ~= nil and cur.stacks or 0
         end
         return created.stacks
     end

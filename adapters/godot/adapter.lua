@@ -55,8 +55,18 @@ end
 local function validate_rel_path(path, label)
     util.expect(util.is_nonempty_string(path), label .. " 必须是非空字符串。")
     local norm = string.gsub(path, "\\", "/")
-    if norm:match("^[A-Za-z]:") or norm:match("%.%.$") or norm:match("%.%.%/") or norm:match("^%.%.") then
+    if norm:match("^[A-Za-z]:") then
         util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
+    end
+    local rest = norm
+    local scheme_end = norm:match("^[A-Za-z]+://()")
+    if scheme_end then
+        rest = string.sub(norm, scheme_end)
+    end
+    for seg in string.gmatch(rest, "[^/]+") do
+        if seg == ".." then
+            util.fail("invalid_argument", label .. " 不允许路径穿越：" .. tostring(path))
+        end
     end
     return norm
 end
@@ -76,11 +86,16 @@ function M.content_source(bridge, content_root)
         read_text = function(path)
             local norm = validate_rel_path(path, "godot.content_source path")
             local target = norm
-            if root and not norm:match("^[A-Za-z]+://") then
-                if string.sub(norm, 1, 1) == "/" then
+            if root then
+                if norm:match("^[A-Za-z]+://") then
+                    if string.sub(norm, 1, #root + 1) ~= (root .. "/") then
+                        util.fail("invalid_argument", "godot.content_source 禁止跨根协议路径：" .. tostring(path))
+                    end
+                elseif string.sub(norm, 1, 1) == "/" then
                     util.fail("invalid_argument", "godot.content_source 禁止绝对路径越界：" .. tostring(path))
+                else
+                    target = root .. "/" .. norm
                 end
-                target = root .. "/" .. norm
             end
             return b.read_text(target)
         end,
@@ -136,7 +151,7 @@ function M.new_runtime(bridge, options)
     end
 
     return runtime.new_runtime(shared.forward_runtime_options(options, {
-        content_source = options.content == nil and M.content_source(b, options.content_root) or nil,
+        content_source = options.content == nil and M.content_source(b, options.content_root) or shared.NIL,
         manifest = manifest,
         persistence = persist,
         save_format = "json",

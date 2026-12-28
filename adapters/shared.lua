@@ -2,12 +2,18 @@
 
 local M = {}
 
+M.NIL = {}
+
 function M.forward_runtime_options(options, overrides)
     local opts = options or {}
     local ov = overrides or {}
     local function pick(key)
-        if ov[key] ~= nil then
-            return ov[key]
+        local v = ov[key]
+        if v == M.NIL then
+            return nil
+        end
+        if v ~= nil then
+            return v
         end
         return opts[key]
     end

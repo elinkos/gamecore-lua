@@ -105,7 +105,7 @@ end
 function M.new_runtime(options)
     options = options or {}
     return runtime.new_runtime(shared.forward_runtime_options(options, {
-        content_source = options.content == nil and M.content_source(options) or nil,
+        content_source = options.content == nil and M.content_source(options) or shared.NIL,
         persistence = options.persistence or M.persistence(options),
         save_format = options.save_format or "json",
         log = options.log or M.logger(options.print),

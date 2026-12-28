@@ -326,9 +326,14 @@ setup = function(ctx, opts)
         if port ~= nil and (type(port) ~= "table" or type(port.send) ~= "function" or type(port.poll) ~= "function") then
             util.fail("invalid_argument", "net_sync:bind_transport 需要含 send/poll 的端口表或 nil。")
         end
+        local prev = active_transport
         active_transport = port
+        if prev ~= nil and prev ~= port then
+            call_port(prev, "disconnect", "rebind")
+        end
         entity_snapshots = {}
         reset_pending()
+        for i = #poll_scratch, 1, -1 do poll_scratch[i] = nil end
         local_time = 0
         server_offset = 0
         next_input_seq = 0
@@ -347,6 +352,7 @@ setup = function(ctx, opts)
         local reason = arg1(first, second)
         entity_snapshots = {}
         reset_pending()
+        for i = #poll_scratch, 1, -1 do poll_scratch[i] = nil end
         local_time = 0
         server_offset = 0
         next_input_seq = 0
@@ -359,6 +365,7 @@ setup = function(ctx, opts)
     function handle.clear()
         entity_snapshots = {}
         reset_pending()
+        for i = #poll_scratch, 1, -1 do poll_scratch[i] = nil end
     end
 
     function handle.last_acked_seq()
@@ -376,8 +383,8 @@ setup = function(ctx, opts)
 
     function handle.register_channel_handler(first, second, third)
         local channel, fn = arg2(first, second, third)
-        util.expect(channel ~= nil and type(fn) == "function",
-            "net_sync:register_channel_handler 需要 (channel, function)。")
+        util.expect(channel ~= nil and channel == channel and type(fn) == "function",
+            "net_sync:register_channel_handler 需要非 NaN 的 (channel, function)。")
         local list = channel_handlers[channel]
         if list == nil then
             list = {}
@@ -776,9 +783,10 @@ setup = function(ctx, opts)
             session_state.publish(session, "net_packet", pkt)
             if type(pkt) == "table" and pkt.channel ~= nil then
                 local ch = pkt.channel
-                local ch_key = (type(ch) == "number" and is_finite(ch) and math.floor(ch) == ch and math.abs(ch) <= 9007199254740991)
-                    and string.format("%.0f", ch)
-                    or tostring(ch)
+                local ch_norm = (type(ch) == "number" and ch == 0) and 0 or ch
+                local ch_key = (type(ch_norm) == "number" and is_finite(ch_norm) and math.floor(ch_norm) == ch_norm and math.abs(ch_norm) <= 9007199254740991)
+                    and string.format("%.0f", ch_norm)
+                    or tostring(ch_norm)
                 session_state.publish(session, "net_channel_" .. ch_key, pkt)
             end
         end

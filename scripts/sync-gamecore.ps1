@@ -67,12 +67,27 @@ function Get-PlainToken([switch]$PromptIfMissing) {
 function Invoke-GitWithAuth([string[]]$GitArgs, [string]$Token) {
     $prevPrompt = $env:GIT_TERMINAL_PROMPT
     $prevToken = $env:GAMECORE_READ_TOKEN
+    $helperScript = $null
     try {
         if (-not [string]::IsNullOrWhiteSpace($Token)) {
             $env:GAMECORE_READ_TOKEN = $Token
             $env:GIT_TERMINAL_PROMPT = "0"
-            $helper = 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"; }; f'
-            & git -c "credential.helper=" -c $helper @GitArgs
+            $helperScript = Join-Path ([System.IO.Path]::GetTempPath()) ("gamecore-cred-" + [guid]::NewGuid().ToString("N") + ".sh")
+            $scriptBody = "#!/usr/bin/env sh`n" +
+                'if [ "$1" = "get" ]; then' + "`n" +
+                '  is_github=0' + "`n" +
+                '  while IFS= read -r line; do' + "`n" +
+                '    case "$line" in' + "`n" +
+                '      "host=github.com"|"host=github.com\r") is_github=1 ;;' + "`n" +
+                '    esac' + "`n" +
+                '  done' + "`n" +
+                '  if [ "$is_github" -eq 1 ]; then' + "`n" +
+                '    printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"' + "`n" +
+                '  fi' + "`n" +
+                'fi' + "`n"
+            [System.IO.File]::WriteAllText($helperScript, $scriptBody, [System.Text.UTF8Encoding]::new($false))
+            $helperPosix = $helperScript.Replace("\", "/")
+            & git -c "credential.helper=" -c "credential.helper=!$helperPosix" @GitArgs
         }
         else {
             & git @GitArgs
@@ -85,6 +100,9 @@ function Invoke-GitWithAuth([string[]]$GitArgs, [string]$Token) {
     finally {
         $env:GIT_TERMINAL_PROMPT = $prevPrompt
         $env:GAMECORE_READ_TOKEN = $prevToken
+        if ($null -ne $helperScript -and (Test-Path -LiteralPath $helperScript)) {
+            Remove-Item -LiteralPath $helperScript -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -143,15 +161,25 @@ foreach ($item in $targets) {
 
     if (Test-Path -LiteralPath (Join-Path $repoPath ".git")) {
         $dirty = & git -C $repoPath status --porcelain
+        if ($LASTEXITCODE -ne 0) {
+            throw "检查仓库 '$repoPath' 状态失败 (退出码 $LASTEXITCODE)。"
+        }
         if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
             throw "仓库 '$repoPath' 存在未提交改动，已中止同步以避免覆盖本地修改。"
         }
 
         Write-Output "正在更新 $($item.Key): $repoPath ($Branch)..."
-        Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "fetch", "--prune", "origin", $Branch) -Token $token
+        $refspec = "+refs/heads/${Branch}:refs/remotes/origin/${Branch}"
+        Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "fetch", "--prune", "origin", $refspec) -Token $token
         $currentBranch = (& git -C $repoPath rev-parse --abbrev-ref HEAD).Trim()
         if ($currentBranch -ne $Branch) {
-            Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "checkout", $Branch) -Token $token
+            & git -C $repoPath rev-parse --verify "refs/heads/$Branch" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "checkout", $Branch) -Token $token
+            }
+            else {
+                Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "checkout", "-b", $Branch, "--track", "origin/$Branch") -Token $token
+            }
         }
         Invoke-GitWithAuth -GitArgs @("-C", $repoPath, "merge", "--ff-only", "origin/$Branch") -Token $token
     }

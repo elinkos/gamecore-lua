@@ -595,3 +595,58 @@ H.test("[Godot & Love2D & Defold 适配器] 各引擎适配器端口注入与存
     _G.sys, _G.json = saved_sys, saved_json
     H.truthy(ok_leg, "legacy defold adapter 自定义目录测试失败: " .. tostring(err_leg))
 end)
+
+H.test("post-audit regressions: enable merge, godot path rules, shared.NIL, rt:load duplicate keys, headless fs_persistence", function()
+    local headless = require("adapters.headless.adapter")
+    local godot = require("adapters.godot.adapter")
+    local shared = require("adapters.shared")
+
+    -- 1. options.enable 不应吞掉显式 enable_abilities / world_event_story_mapping 覆盖
+    local rt_merge = headless.new_runtime({
+        content = {
+            game_config = { version = 1, gameId = "merge_ov" },
+            abilities = { attributes = {}, abilities = { jab = {} } },
+        },
+        enable = { clock = true },
+        enable_abilities = true,
+    })
+    rt_merge:new_game()
+    H.truthy(rt_merge:capability("abilities") ~= nil)
+    H.truthy(rt_merge:capability("clock") ~= nil)
+
+    -- 2. godot validate_rel_path 放行含 .. 的合法文件名，拒绝跨根 user:// 协议
+    local captured_path
+    local src = godot.content_source({ read_text = function(p) captured_path = p; return "ok" end }, "res://content")
+    H.eq("ok", src.read_text("story/v1..2.json"))
+    H.eq("res://content/story/v1..2.json", captured_path)
+    H.eq("ok", src.read_text("data.."))
+    H.falsy(pcall(src.read_text, "user://secret.json"))
+    H.falsy(pcall(src.read_text, "../escape.json"))
+
+    -- 3. shared.forward_runtime_options 支持 shared.NIL 显式清空选项
+    local forwarded = shared.forward_runtime_options(
+        { content_source = { read_text = function() end } },
+        { content_source = shared.NIL })
+    H.eq(nil, forwarded.content_source)
+
+    -- 4. rt:load 拒绝重复键存档 JSON
+    local mem = headless.memory_persistence({ bad = '{"format":"x","format":"y"}' })
+    local rt_dup = headless.new_runtime({
+        content = { game_config = { version = 1, gameId = "dup_save" } },
+        persistence = mem,
+    })
+    H.falsy(pcall(rt_dup.load, rt_dup, "bad"))
+
+    -- 5. headless.fs_persistence 往返写入与覆盖保存
+    local has_io = type(io) == "table" and type(io.open) == "function"
+    local has_os_rm = type(os) == "table" and type(os.remove) == "function"
+    if has_io and has_os_rm then
+        local fp = headless.fs_persistence(".")
+        local slot = "__tmp_gamecore_test_slot"
+        fp.save(slot, '{"v":1}')
+        H.eq('{"v":1}', fp.load(slot))
+        fp.save(slot, '{"v":2}')
+        H.eq('{"v":2}', fp.load(slot))
+        fp.delete(slot)
+    end
+end)

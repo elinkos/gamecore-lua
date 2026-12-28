@@ -99,36 +99,6 @@ local function normalize_tag_list(raw, label)
             out[#out + 1] = t
         end
     end
-    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
-    local visit = {}
-    for id in pairs(out) do
-        if visit[id] == nil then
-            local cur = id
-            while cur ~= nil do
-                local st = visit[cur]
-                if st == 1 then
-                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
-                elseif st == 2 then
-                    break
-                end
-                visit[cur] = 1
-                local next_id = out[cur].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                cur = next_id
-            end
-            local mark = id
-            while mark ~= nil and visit[mark] == 1 do
-                visit[mark] = 2
-                local next_id = out[mark].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                mark = next_id
-            end
-        end
-    end
     return out
 end
 
@@ -223,36 +193,6 @@ local function parse_effect_specs(raw, label)
             util.fail("content_invalid", string.format("%s[%d] 需要效果 id 或 {id, duration_ticks}。", label, i))
         end
     end
-    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
-    local visit = {}
-    for id in pairs(out) do
-        if visit[id] == nil then
-            local cur = id
-            while cur ~= nil do
-                local st = visit[cur]
-                if st == 1 then
-                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
-                elseif st == 2 then
-                    break
-                end
-                visit[cur] = 1
-                local next_id = out[cur].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                cur = next_id
-            end
-            local mark = id
-            while mark ~= nil and visit[mark] == 1 do
-                visit[mark] = 2
-                local next_id = out[mark].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                mark = next_id
-            end
-        end
-    end
     return out
 end
 
@@ -330,36 +270,6 @@ local function parse_ability_catalog(raw_abilities)
             self_effects_on_execution = parse_effect_specs(exec_effects, id .. ".self_effects_on_execution"),
             cue_id = util.is_nonempty_string(def.cue_id) and def.cue_id or nil,
         }
-    end
-    -- 检测 max_attr 互环依赖（避免运行期 get_attr_current 无限递归）
-    local visit = {}
-    for id in pairs(out) do
-        if visit[id] == nil then
-            local cur = id
-            while cur ~= nil do
-                local st = visit[cur]
-                if st == 1 then
-                    util.fail("content_invalid", "abilities.attributes 检测到 max_attr 循环引用：" .. tostring(cur))
-                elseif st == 2 then
-                    break
-                end
-                visit[cur] = 1
-                local next_id = out[cur].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                cur = next_id
-            end
-            local mark = id
-            while mark ~= nil and visit[mark] == 1 do
-                visit[mark] = 2
-                local next_id = out[mark].max_attr
-                if next_id == nil or out[next_id] == nil then
-                    break
-                end
-                mark = next_id
-            end
-        end
     end
     return out
 end
@@ -1059,9 +969,16 @@ setup = function(ctx, opts)
         end
         local def = catalog[id]
         local inst = data_tbl().active[id]
-        local seq = inst and inst.seq or 0
+        if inst == nil or inst.phase ~= "active" then
+            util.fail("invalid_argument", "技能未处于 active 执行阶段，无法 confirm_execution：" .. tostring(id))
+        end
+        if inst.execution_confirmed then
+            util.fail("invalid_argument", "技能当前执行窗口已确认过，禁止重复 confirm_execution：" .. tostring(id))
+        end
+        inst.execution_confirmed = true
+        local seq = inst.seq
         local eff_targets = target_ids ~= nil and util.deepcopy(target_ids)
-            or (inst ~= nil and util.deepcopy(inst.target_ids) or {})
+            or (inst.target_ids ~= nil and util.deepcopy(inst.target_ids) or {})
         apply_effects(def.self_effects_on_execution)
         session_state.publish(session, "ability_execution_confirmed", {
             ability_id = id,
@@ -1165,6 +1082,9 @@ setup = function(ctx, opts)
             end
             if inst.elapsed_ticks ~= nil and (not is_finite_int(inst.elapsed_ticks) or inst.elapsed_ticks < 0) then
                 return "abilities.active[" .. aid .. "].elapsed_ticks 非法。"
+            end
+            if inst.execution_confirmed ~= nil and type(inst.execution_confirmed) ~= "boolean" then
+                return "abilities.active[" .. aid .. "].execution_confirmed 必须是布尔值。"
             end
         end
         return nil

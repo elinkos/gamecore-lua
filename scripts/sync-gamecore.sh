@@ -65,7 +65,8 @@ if [ -n "$TOKEN" ]; then
   esac
 elif [ "$STORE_CREDENTIAL" -eq 1 ]; then
   printf "请输入只读 Fine-grained Token: " >&2
-  trap 'stty echo 2>/dev/null || true' EXIT INT TERM
+  trap 'stty echo 2>/dev/null || true' EXIT
+  trap 'stty echo 2>/dev/null || true; exit 130' INT TERM
   stty -echo 2>/dev/null || true
   IFS= read -r TOKEN
   stty echo 2>/dev/null || true
@@ -90,12 +91,15 @@ run_git() {
   if [ -n "$TOKEN" ]; then
     GAMECORE_READ_TOKEN="$TOKEN" GIT_TERMINAL_PROMPT=0 \
       git -c "credential.helper=" \
-          -c 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"; }; f' \
+          -c 'credential.helper=!f() { if [ "$1" = "get" ]; then cr=$(printf "\r"); is_gh=0; while IFS= read -r l; do [ "${l%"$cr"}" = "host=github.com" ] && is_gh=1; done; [ "$is_gh" -eq 1 ] && printf "username=x-access-token\npassword=%s\n" "$GAMECORE_READ_TOKEN"; fi; }; f' \
           "$@"
   else
     git "$@"
   fi
 }
+
+SYNCED_CSHARP=""
+SYNCED_LUA=""
 
 sync_one() {
   key="$1"
@@ -112,15 +116,20 @@ sync_one() {
   fi
 
   if [ -d "$repo_path/.git" ]; then
-    if [ -n "$(git -C "$repo_path" status --porcelain)" ]; then
+    status_out="$(git -C "$repo_path" status --porcelain)"
+    if [ -n "$status_out" ]; then
       echo "仓库 '$repo_path' 存在未提交改动，已中止同步。" >&2
       exit 1
     fi
     echo "正在更新 $key: $repo_path ($BRANCH)..."
-    run_git -C "$repo_path" fetch --prune origin "$BRANCH"
+    run_git -C "$repo_path" fetch --prune origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
     current_branch="$(git -C "$repo_path" rev-parse --abbrev-ref HEAD)"
     if [ "$current_branch" != "$BRANCH" ]; then
-      run_git -C "$repo_path" checkout "$BRANCH"
+      if git -C "$repo_path" rev-parse --verify "refs/heads/$BRANCH" >/dev/null 2>&1; then
+        run_git -C "$repo_path" checkout "$BRANCH"
+      else
+        run_git -C "$repo_path" checkout -b "$BRANCH" --track "origin/$BRANCH"
+      fi
     fi
     run_git -C "$repo_path" merge --ff-only "origin/$BRANCH"
   else
@@ -130,23 +139,10 @@ sync_one() {
 
   sha="$(git -C "$repo_path" rev-parse --short HEAD)"
   echo "[SYNCED] $key -> $repo_path @ $sha"
-
-  if [ "$VERIFY" -eq 1 ]; then
-    if [ "$key" = "csharp" ]; then
-      [ -f "$repo_path/engine-free-core.sln" ] || { echo "未找到 C# 解决方案文件。" >&2; exit 1; }
-      command -v dotnet >/dev/null 2>&1 || { echo "未检测到 dotnet CLI，无法完成 --verify 验证。" >&2; exit 1; }
-      dotnet build "$repo_path/engine-free-core.sln" -c Release --nologo
-      dotnet test "$repo_path/engine-free-core.sln" -c Release --no-build --filter "Scope!=HostRepo" --nologo
-    fi
-    if [ "$key" = "lua" ]; then
-      [ -f "$repo_path/scripts/run_tests.py" ] || { echo "未找到 Lua 测试脚本。" >&2; exit 1; }
-      if [ ! -d "$repo_path/tools/lupa-lua51" ]; then
-        echo "[WARN] 缺少 tools/lupa-lua51，跳过 Lua 测试验证。" >&2
-      else
-        command -v python3 >/dev/null 2>&1 || { echo "未检测到 python3，无法完成 --verify 验证。" >&2; exit 1; }
-        python3 -I "$repo_path/scripts/run_tests.py" -q
-      fi
-    fi
+  if [ "$key" = "csharp" ]; then
+    SYNCED_CSHARP="$repo_path"
+  elif [ "$key" = "lua" ]; then
+    SYNCED_LUA="$repo_path"
   fi
 }
 
@@ -156,4 +152,22 @@ fi
 
 if [ "$CORE" = "all" ] || [ "$CORE" = "lua" ]; then
   sync_one "lua" "gamecore-lua" "lua-rpg" "https://github.com/elinkos/gamecore-lua.git"
+fi
+
+if [ "$VERIFY" -eq 1 ]; then
+  if [ -n "$SYNCED_CSHARP" ]; then
+    [ -f "$SYNCED_CSHARP/engine-free-core.sln" ] || { echo "未找到 C# 解决方案文件。" >&2; exit 1; }
+    command -v dotnet >/dev/null 2>&1 || { echo "未检测到 dotnet CLI，无法完成 --verify 验证。" >&2; exit 1; }
+    dotnet build "$SYNCED_CSHARP/engine-free-core.sln" -c Release --nologo
+    dotnet test "$SYNCED_CSHARP/engine-free-core.sln" -c Release --no-build --filter "Scope!=HostRepo" --nologo
+  fi
+  if [ -n "$SYNCED_LUA" ]; then
+    [ -f "$SYNCED_LUA/scripts/run_tests.py" ] || { echo "未找到 Lua 测试脚本。" >&2; exit 1; }
+    if [ ! -d "$SYNCED_LUA/tools/lupa-lua51" ]; then
+      echo "[WARN] 缺少 tools/lupa-lua51，跳过 Lua 测试验证。" >&2
+    else
+      command -v python3 >/dev/null 2>&1 || { echo "未检测到 python3，无法完成 --verify 验证。" >&2; exit 1; }
+      python3 -I "$SYNCED_LUA/scripts/run_tests.py" -q
+    fi
+  fi
 fi

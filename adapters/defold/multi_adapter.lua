@@ -85,7 +85,7 @@ function M.new_runtime(options)
     local _, json_api = get_env_api(options)
     local save_format = options.save_format or "table"
     return runtime.new_runtime(shared.forward_runtime_options(options, {
-        content_source = options.content == nil and M.content_source(options) or nil,
+        content_source = options.content == nil and M.content_source(options) or shared.NIL,
         persistence = options.persistence or M.persistence(options),
         save_format = save_format,
         json = type(json_api) == "table" and json_api or nil,

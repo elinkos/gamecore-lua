@@ -99,6 +99,7 @@ function M.fs_persistence(save_dir)
         local safe = (string.gsub(raw, "[^%w_%-]", "_"))
         return clean_dir .. "/save_" .. safe .. ".json"
     end
+    local tmp_seq = 0
     return {
         exists = function(slot)
             local f = io.open(path_for(slot), "rb")
@@ -115,32 +116,41 @@ function M.fs_persistence(save_dir)
             if not can_rename then
                 local f, err = io.open(target, "wb")
                 if not f then
-                    util.fail("save_failed", "写入存档文件失败：" .. tostring(err))
+                    util.fail("save_failed", "写入存档文件失败（请确认目录已存在）：" .. tostring(err))
                 end
-                f:write(data)
-                f:close()
+                local ok_w, err_w = f:write(data)
+                local ok_c, err_c = f:close()
+                if not ok_w or not ok_c then
+                    util.fail("save_failed", "写入或刷盘存档文件失败：" .. tostring(err_w or err_c))
+                end
                 return true
             end
-            local tmp = target .. ".tmp"
+            tmp_seq = tmp_seq + 1
+            local unique = tostring(tmp_seq) .. "_" .. (string.gsub(tostring({}), "[^%w]", ""))
+            local tmp = target .. "." .. unique .. ".tmp"
+            local bak = target .. "." .. unique .. ".bak"
             local f, err = io.open(tmp, "wb")
             if not f then
-                util.fail("save_failed", "写入临时存档文件失败：" .. tostring(err))
+                util.fail("save_failed", "写入临时存档文件失败（请确认目录已存在）：" .. tostring(err))
             end
             local ok_w, err_w = f:write(data)
-            f:close()
-            if not ok_w then
+            local ok_c, err_c = f:close()
+            if not ok_w or not ok_c then
                 if type(os.remove) == "function" then os.remove(tmp) end
-                util.fail("save_failed", "写入临时存档内容失败：" .. tostring(err_w))
+                util.fail("save_failed", "写入或刷盘临时存档失败：" .. tostring(err_w or err_c))
             end
             local ok_mv, err_mv = os.rename(tmp, target)
             if not ok_mv then
-                -- Windows 下 os.rename 不能覆盖已存在目标，删除旧目标后重试
-                if type(os.remove) == "function" then os.remove(target) end
+                -- Windows 下 os.rename 不能覆盖已存在目标：先备份旧目标再换入，失败则回滚旧目标避免双丢
+                local had_backup = os.rename(target, bak)
                 ok_mv, err_mv = os.rename(tmp, target)
-            end
-            if not ok_mv then
-                if type(os.remove) == "function" then os.remove(tmp) end
-                util.fail("save_failed", "原子替换存档文件失败：" .. tostring(err_mv))
+                if ok_mv then
+                    if had_backup and type(os.remove) == "function" then os.remove(bak) end
+                else
+                    if had_backup then os.rename(bak, target) end
+                    if type(os.remove) == "function" then os.remove(tmp) end
+                    util.fail("save_failed", "原子替换存档文件失败：" .. tostring(err_mv))
+                end
             end
             return true
         end,
