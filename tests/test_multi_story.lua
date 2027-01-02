@@ -348,10 +348,10 @@ H.test("④c 静态守卫：三新文件 require 白名单 + 无动态执行通�
     local src_machine = READER.read("kernel/multi/story_machine.lua")
     local src_content = READER.read("kernel/multi/story_content.lua")
     scan_requires(src_story, { "kernel.util", "kernel.multi.session_state",
-        "kernel.multi.story_machine", "kernel.multi.story_content", "kernel.expr" },
+        "kernel.multi.story_machine", "kernel.multi.story_content", "kernel.common.expr" },
         "kernel/multi/story.lua")
     scan_requires(src_machine, { "kernel.util" }, "kernel/multi/story_machine.lua")
-    scan_requires(src_content, { "kernel.util", "kernel.expr" }, "kernel/multi/story_content.lua")
+    scan_requires(src_content, { "kernel.util", "kernel.common.expr" }, "kernel/multi/story_content.lua")
     assert_no_dynamic_exec(src_story, "kernel/multi/story.lua")
     assert_no_dynamic_exec(src_machine, "kernel/multi/story_machine.lua")
     assert_no_dynamic_exec(src_content, "kernel/multi/story_content.lua")

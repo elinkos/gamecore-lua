@@ -17,7 +17,7 @@
 --                  args,path)|nil }。有 check 走命令自带校验（legacy 逐字节文案），否则按
 --                  arity 泛化计数校验，两者皆缺省则不校验参数（宿主桥声明性放行）。
 --   commands_text  未知命令错误的支持清单文本（同 preds_text）。
---   allow_expr     boolean：true 时字符串 when 经 kernel.expr.parse 归一 {kind="expr",
+--   allow_expr     boolean：true 时字符串 when 经 kernel.common.expr.parse 归一 {kind="expr",
 --                  ast=AST}（AST 仅存内存，不入档）；false 时字符串 when 落入既有"非数组"
 --                  拒绝路径（行为零变）。
 --   checker        可选：外部校验收集器（content_loader 委托时传入，story 错误/警告汇入同一
@@ -29,7 +29,7 @@
 -- expr 预算沿用冻结缺省（4096/64/256/1024/4096），本侧不放宽不覆写。
 
 local util = require("kernel.util")
-local expr = require("kernel.expr")
+local expr = require("kernel.common.expr")
 
 local M = {}
 

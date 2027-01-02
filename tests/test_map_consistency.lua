@@ -48,7 +48,7 @@ local function clear_cache()
         "kernel.multi.map_clock", "kernel.multi.map_mud",
         "kernel.multi.clock", "kernel.multi.mud",
         "kernel.multi.story", "kernel.multi.mud_story",
-        "kernel.calendar",
+        "kernel.common.calendar",
     }) do package.loaded[name] = nil end
 end
 
@@ -751,7 +751,7 @@ H.test("⑩ 静态守卫：恰 require 白名单（三文件）；桥零代发/�
         { "kernel.util", "kernel.multi.session_state", "kernel.multi.map_machine" },
         "map.lua")
     scan_requires(read_source("kernel/multi/map_clock.lua"),
-        { "kernel.util", "kernel.multi.session_state", "kernel.calendar" },
+        { "kernel.util", "kernel.multi.session_state", "kernel.common.calendar" },
         "map_clock.lua")
     scan_requires(read_source("kernel/multi/map_mud.lua"),
         { "kernel.util", "kernel.multi.session_state" }, "map_mud.lua")

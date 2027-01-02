@@ -17,7 +17,7 @@
 --   kernel/time_keys.lua:246-287 validate/load_data 转换规则（nil→空映射兼容；逐条校验含
 --                                条目下标与字段路径；不重算 deadline——存档字段信任，C# Restore 同径）
 -- 时钟运算【全部】经 clock 能力冻结面（合同 §3.2：snapshot/from_record/advance_days_copy/
--- absolute_slots），本文件不 require kernel.calendar/kernel.clock/kernel.time_keys（§4.4）。
+-- absolute_slots），本文件不 require kernel.common.calendar/kernel.clock/kernel.time_keys（§4.4）。
 -- target 的内容存在性校验归 story 桥命令层（timekeys-contract §0.2；合同 §8.2），本能力不做。
 --
 -- 分层（timekeys-contract §0.2/§2；合同 §6.2）：set/remove/has 自身不发事件；

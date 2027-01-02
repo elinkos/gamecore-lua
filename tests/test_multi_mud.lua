@@ -121,7 +121,7 @@ H.test("①b 复用证据（静态）：六新文件 require 白名单 + 委托�
     scan_requires(src_story_bridge, { "kernel.util", "kernel.multi.session_state" }, "mud_story")
     local src_clock_bridge = READER.read("kernel/multi/mud_clock.lua")
     scan_requires(src_clock_bridge, { "kernel.util", "kernel.multi.session_state",
-        "kernel.calendar" }, "mud_clock")
+        "kernel.common.calendar" }, "mud_clock")
     local src_res_bridge = READER.read("kernel/multi/mud_resources.lua")
     scan_requires(src_res_bridge, { "kernel.util", "kernel.multi.session_state",
         "kernel.multi.resources.txn_gate" }, "mud_resources")

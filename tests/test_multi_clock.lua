@@ -20,7 +20,7 @@ local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
 local multi = require("kernel.multi.game")
 local clock_cap = require("kernel.multi.clock")
-local calendar = require("kernel.calendar")
+local calendar = require("kernel.common.calendar")
 
 ------------------------------------------------------------------
 -- 环境探针（runner 环境 READER/ROOT 全局存在；独立运行时从本文件位置推导根）
@@ -57,12 +57,12 @@ local MULTI_MODULES = {
     "kernel.multi.save_sections", "kernel.multi.session_state",
     "kernel.multi.clock",
 }
-local CLOCK_REQUIRE_WHITELIST = { "kernel.util", "kernel.multi.session_state", "kernel.calendar" }
+local CLOCK_REQUIRE_WHITELIST = { "kernel.util", "kernel.multi.session_state", "kernel.common.calendar" }
 
 local function clear_cache()
     for _, name in ipairs(FORBIDDEN_LEGACY) do package.loaded[name] = nil end
     for _, name in ipairs(MULTI_MODULES) do package.loaded[name] = nil end
-    package.loaded["kernel.calendar"] = nil
+    package.loaded["kernel.common.calendar"] = nil
 end
 
 local function assert_forbidden_absent(where)
@@ -145,11 +145,11 @@ end
 ------------------------------------------------------------------
 
 H.test("①a 静态守卫：calendar 零 require、multi/clock require 白名单恰三项、禁动态执行", function()
-    local cal_src = read_source("kernel/calendar.lua")
+    local cal_src = read_source("kernel/common/calendar.lua")
     H.eq(nil, cal_src:find("require%s*%("),
-        "kernel/calendar.lua 不得出现任何 require 调用（§2.1 零依赖，连 util 也不 require）")
-    scan_requires(cal_src, {}, "kernel/calendar.lua")
-    assert_no_dynamic_exec(cal_src, "kernel/calendar.lua")
+        "kernel/common/calendar.lua 不得出现任何 require 调用（§2.1 零依赖，连 util 也不 require）")
+    scan_requires(cal_src, {}, "kernel/common/calendar.lua")
+    assert_no_dynamic_exec(cal_src, "kernel/common/calendar.lua")
 
     local cap_src = read_source("kernel/multi/clock.lua")
     scan_requires(cap_src, CLOCK_REQUIRE_WHITELIST, "kernel/multi/clock.lua")
@@ -171,7 +171,7 @@ H.test("①b 清缓存重载 kernel.multi.clock：new_game/save/restore 全程�
     H.truthy(type(fresh) == "table" and type(fresh.def) == "function",
         "require kernel.multi.clock 应返回带 def 的能力表")
     assert_forbidden_absent("加载 clock 能力之后")
-    H.truthy(package.loaded["kernel.calendar"] ~= nil, "calendar 应随能力加载（§2 单源）")
+    H.truthy(package.loaded["kernel.common.calendar"] ~= nil, "calendar 应随能力加载（§2 单源）")
 
     local fresh_multi = require("kernel.multi.game")
     local game = fresh_multi.new_game{ game_id = "iso-clock", capabilities = { fresh.def{} } }

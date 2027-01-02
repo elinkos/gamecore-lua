@@ -180,7 +180,7 @@ local FORBIDDEN_LEGACY = {
 local MULTI_SIBLINGS = {
     "kernel.multi.capability", "kernel.multi.game",
     "kernel.multi.save_sections", "kernel.multi.session_state",
-    "kernel.multi.clock", "kernel.calendar",
+    "kernel.multi.clock", "kernel.common.calendar",
 }
 local WORLD_EVENTS_REQUIRE_WHITELIST = { "kernel.util", "kernel.multi.world_random" }
 

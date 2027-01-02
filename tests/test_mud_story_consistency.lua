@@ -181,7 +181,7 @@ H.test("①a 静态守卫：mud_story require 白名单恰 {kernel.util, kernel.
         "kernel.multi.mud_machine", "kernel.multi.mud_content" }, "mud")
     local src_story = READER.read("kernel/multi/story.lua")
     scan_requires(src_story, { "kernel.util", "kernel.multi.session_state",
-        "kernel.multi.story_machine", "kernel.multi.story_content", "kernel.expr" }, "story")
+        "kernel.multi.story_machine", "kernel.multi.story_content", "kernel.common.expr" }, "story")
     -- 互不 require 由上方白名单扫描保证（任何桥/跨模块 require 均触发白名单外失败；
     -- 源码字符串检索不可用——mud 使能门文案「需组合 mud_story 桥」含专名）。
 end)

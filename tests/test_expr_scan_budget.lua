@@ -32,8 +32,8 @@ local ROOT = tests_dir:match("^(.*)[/\\][^/\\]+$") or ".."
 package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 
 local H = require("tests.helpers")
-local evaluator = require("kernel.expr.evaluator")
-local expr = require("kernel.expr")
+local evaluator = require("kernel.common.expr.evaluator")
+local expr = require("kernel.common.expr")
 
 H.current_file = "tests/test_expr_scan_budget.lua"
 
@@ -123,8 +123,8 @@ end
 ------------------------------------------------------------------
 
 H.test("§8 自足守卫：evaluator.lua 原文不含 loadstring/load(/dofile/require 标识", function()
-    local file = io.open(ROOT .. "/kernel/expr/evaluator.lua", "r")
-    H.truthy(file ~= nil, "应能读取 kernel/expr/evaluator.lua")
+    local file = io.open(ROOT .. "/kernel/common/expr/evaluator.lua", "r")
+    H.truthy(file ~= nil, "应能读取 kernel/common/expr/evaluator.lua")
     local text = file:read("*a")
     file:close()
     H.truthy(#text > 0, "evaluator.lua 不应为空")

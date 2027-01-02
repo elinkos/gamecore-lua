@@ -8,8 +8,8 @@
 -- 只组装，不复制任何执行/装载逻辑。
 --
 -- require 白名单（合同 §4.3 冻结）：kernel.util + kernel.multi.session_state +
--- kernel.multi.story_machine + kernel.multi.story_content + kernel.expr。禁止 require
--- 任何 legacy 十模块与资源族源文件（kernel.expr 为零依赖纯库，不在禁列——
+-- kernel.multi.story_machine + kernel.multi.story_content + kernel.common.expr。禁止 require
+-- 任何 legacy 十模块与资源族源文件（kernel.common.expr 为零依赖纯库，不在禁列——
 -- kernel/multi/resources/expression.lua:12-14 已确立该先例）。
 --
 -- 能力形状：def(options) -> { name="story", version=1, requires={}, setup }。
@@ -65,7 +65,7 @@ local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
 local story_machine = require("kernel.multi.story_machine")
 local story_content = require("kernel.multi.story_content")
-local expr = require("kernel.expr")
+local expr = require("kernel.common.expr")
 
 local CAP_NAME = "story"
 

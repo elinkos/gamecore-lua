@@ -7,7 +7,7 @@
 --
 -- 会话态：私有节 "clock"（session_state.section_data）持活时钟四字段记录
 -- {year,month,day,time_slot}，setup 时置 calendar 默认；模块级零可变共享状态
--- （会话态只在节内）。日历算术全部委托 kernel/calendar.lua（§2 单源），本文件
+-- （会话态只在节内）。日历算术全部委托 kernel/common/calendar.lua（§2 单源），本文件
 -- 零算术复制、不 require kernel.clock。
 --
 -- handle 冻结面（§3.2；任务 B time_keys 只许消费此面，§9）：
@@ -31,13 +31,13 @@
 --     game.lua:279-284 对 load_data 另传深拷贝）；冒号调用同支持（story.lua:499-511
 --     先例）。
 --
--- require 白名单（§3.3 冻结）：kernel.util、kernel.multi.session_state、kernel.calendar
--- （§2 授权新纯库，先例 kernel.expr——story.lua:12-13）。禁止 require kernel.clock 与
+-- require 白名单（§3.3 冻结）：kernel.util、kernel.multi.session_state、kernel.common.calendar
+-- （§2 授权新纯库，先例 kernel.common.expr——story.lua:12-13）。禁止 require kernel.clock 与
 -- 其余 legacy 模块（十键守卫 test_multi_game_integration.lua:31-36 不变）。
 
 local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
-local calendar = require("kernel.calendar")
+local calendar = require("kernel.common.calendar")
 
 local CAP_NAME = "clock"
 

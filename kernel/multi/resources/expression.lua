@@ -10,7 +10,7 @@
 --   2) 依赖注入：只经 ctx.capability 取依赖 handle；本文件不 require wallet/inventory/
 --      rules/transact 源文件，只依赖资源族合同冻结签名（resources-contract.md §3.3/§3.4/
 --      §3.5、resource-rules-contract.md §3.3）。require 白名单（冻结）：kernel.util +
---      kernel.multi.session_state + kernel.expr（ask 明示"条件文本使用 expr 解析与求值"，
+--      kernel.multi.session_state + kernel.common.expr（ask 明示"条件文本使用 expr 解析与求值"，
 --      这是唯一的跨族链接，经 expr facade 纯库三签名，零 legacy 十模块 require）。
 --   3) 只读上下文：传给 expr 的 env 只含只读变量与谓词（见词表）；不暴露 wallet/inventory/
 --      rules handle、不暴露 grant/spend/add/remove 等写 API——表达式面不可达任何变更通道
@@ -90,7 +90,7 @@
 
 local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
-local expr = require("kernel.expr")
+local expr = require("kernel.common.expr")
 
 local CAP_NAME = "expression"
 local DEFAULT_SOURCE = "expression" -- 错误 location.source 缺省（宿主可经 opts.source 覆写）

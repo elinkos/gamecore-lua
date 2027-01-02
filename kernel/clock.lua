@@ -3,12 +3,12 @@
 -- 行为对齐原工程 src/Game.Core/Model/ClockState.cs：AdvanceTimeSlots 的跨日进位算法一致。
 --
 -- 2026-11-22 委托化改造（optional-time-contract.md §2.3，行为零变化）：常量与算术
--- 单源委托 kernel/calendar.lua（反分叉，§2）；本文件保留公共函数集合、逐字段校验
+-- 单源委托 kernel/common/calendar.lua（反分叉，§2）；本文件保留公共函数集合、逐字段校验
 -- 与全部错误消息（save_invalid/invalid_argument）逐字不变，legacy 消费方（state/
 -- time_keys/mud_engine/init/save_service/content_loader）零改动。
 
 local util = require("kernel.util")
-local calendar = require("kernel.calendar")
+local calendar = require("kernel.common.calendar")
 
 local M = {}
 

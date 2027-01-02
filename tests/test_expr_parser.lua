@@ -14,7 +14,7 @@ local ROOT = tests_dir:match("^(.*)[/\\][^/\\]+$") or ".."
 package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 
 local H = require("tests.helpers")
-local parser = require("kernel.expr.parser")
+local parser = require("kernel.common.expr.parser")
 
 H.current_file = "tests/test_expr_parser.lua"
 
@@ -596,7 +596,7 @@ end)
 ------------------------------------------------------------------
 
 H.test("§8 静态守卫：parser.lua 不含字符串编译执行/文件执行标识；外部模块依赖仅允许 kernel.util", function()
-    local src = read_file("kernel/expr/parser.lua")
+    local src = read_file("kernel/common/expr/parser.lua")
     for _, banned in ipairs({ "loadstring", "load(", "dofile" }) do
         H.truthy(string.find(src, banned, 1, true) == nil,
             "parser.lua 不应含标识 '" .. banned .. "'（合同 §8）")

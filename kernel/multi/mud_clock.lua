@@ -4,8 +4,8 @@
 -- 定位：把可选 clock 能力接到 mud 机器的 clock 端口（mud_machine §4.1）上——时辰条件
 -- /冷却数学/advance_time 效果全部经 clock 能力冻结面（kernel/multi/clock.lua §3.2：
 -- 离线 5 面 + 活时钟三入口，每次成功恰发布一次 clock_changed {}）。本模块零日历算术
--- 复制、零自有时钟存储——slots_per_day/slot_names/slot_index 取 kernel.calendar 冻结
--- 常量（纯库不在 FORBIDDEN_LEGACY，optional-time 合同 §1.4；kernel.expr 先例），
+-- 复制、零自有时钟存储——slots_per_day/slot_names/slot_index 取 kernel.common.calendar 冻结
+-- 常量（纯库不在 FORBIDDEN_LEGACY，optional-time 合同 §1.4；kernel.common.expr 先例），
 -- time_slot()/absolute_slots() 委托 clock handle snapshot/absolute_slots，advance 委托
 -- 活时钟入口。
 --
@@ -26,12 +26,12 @@
 -- 不过桥。
 --
 -- 硬约束（合同 §7 十键守卫）：require 白名单恰 {kernel.util, kernel.multi.session_state,
--- kernel.calendar}——仍禁 legacy 十模块与 clock/mud 源文件；无动态执行/IO 通道；零专名；
+-- kernel.common.calendar}——仍禁 legacy 十模块与 clock/mud 源文件；无动态执行/IO 通道；零专名；
 -- 不写 state.output；模块级零可变共享状态。
 
 local util = require("kernel.util")
 local session_state = require("kernel.multi.session_state")
-local calendar = require("kernel.calendar")
+local calendar = require("kernel.common.calendar")
 
 local CAP_NAME = "mud_clock"
 

@@ -242,7 +242,7 @@ H.test("①a 静态守卫：world_events_story require 白名单恰 {kernel.util
         { "kernel.util", "kernel.multi.world_random" }, "kernel/multi/world_events.lua（白名单冻结不变）")
     scan_requires(read_source("kernel/multi/story.lua"), {
         "kernel.util", "kernel.multi.session_state", "kernel.multi.story_machine",
-        "kernel.multi.story_content", "kernel.expr",
+        "kernel.multi.story_content", "kernel.common.expr",
     }, "kernel/multi/story.lua（白名单冻结不变）")
 end)
 

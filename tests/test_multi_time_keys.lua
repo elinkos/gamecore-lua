@@ -6,7 +6,7 @@
 -- §3.2 面）；真实 clock 能力互证归集成者端到端（§8.6）。
 --
 -- 覆盖（§9.2 用例清单 + §4/§5/§6.2 硬约束）：
---   ①  def 形状与 options 拒绝 / 独立性（FORBIDDEN_LEGACY 十键 + kernel.calendar）/
+--   ①  def 形状与 options 拒绝 / 独立性（FORBIDDEN_LEGACY 十键 + kernel.common.calendar）/
 --      静态守卫（require 白名单恰 {kernel.util, kernel.multi.session_state}、无动态执行/IO）
 --   ②  set（started_at=快照、deadline 整日推进时辰不变、同 key 整体替换、返回深拷贝）/
 --      set·remove·has 零事件 / 参数校验 invalid_argument / target 非串归 "" /
@@ -69,12 +69,12 @@ local base_failures = #H.results.failures
 ------------------------------------------------------------------
 
 -- 被禁 legacy 十键（test_multi_game_integration.lua:31-36 同清单）+ 本能力不许引入的
--- kernel.calendar（§4.4：除 util/session_state 外零 require）。
+-- kernel.common.calendar（§4.4：除 util/session_state 外零 require）。
 local FORBIDDEN = {
     "kernel.init", "kernel.state", "kernel.content_loader", "kernel.save_service",
     "kernel.mud_engine", "kernel.mud_conditions", "kernel.story_engine",
     "kernel.story_predicates", "kernel.clock", "kernel.time_keys",
-    "kernel.calendar",
+    "kernel.common.calendar",
 }
 
 local function clear_cache()

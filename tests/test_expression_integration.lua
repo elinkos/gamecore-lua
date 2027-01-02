@@ -1,7 +1,7 @@
 -- tests/test_expression_integration.lua -- 表达式库最终集成端到端批（合同 .zcode/expression-contract.md）。
 -- 定位：不重复 tests/test_expr_integration.lua 已覆盖面（facade 三签名/求值语义/词法语法
 --   精选/§8 三文件静态守卫/限制触发/NaN-Inf 拒绝）；本文件补齐 ask 验收清单的剩余项：
---   1) 两个注入上下文（RPG 解谜变量条件、经营余额条件）——纯 kernel.expr facade 注入，
+--   1) 两个注入上下文（RPG 解谜变量条件、经营余额条件）——纯 kernel.common.expr facade 注入，
 --      env 由纯表/纯函数构造，不 require 任何资源/legacy 模块硬绑定（用例组「上下文一/二」）；
 --   2) 会话上下文隔离（同一 AST 跨会话求值互不影响；求值不写会话 env——「隔离」组）；
 --   3) AST 重复求值无污染（深快照含 pos 前后一致，覆盖成功/失败/异常路径——「无污染」组）；
@@ -18,7 +18,7 @@ local ROOT = tests_dir:match("^(.*)[/\\][^/\\]+$") or ".."
 package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 
 local H = require("tests.helpers")
-local expr = require("kernel.expr")
+local expr = require("kernel.common.expr")
 
 H.current_file = "tests/test_expression_integration.lua"
 
@@ -540,12 +540,12 @@ H.test("绑定：本文件 require 白名单自扫（仅 helpers 与 facade，�
     H.falsy(bad, "本文件不得出现动态/拼接 require（§8）")
     H.eq(2, #mods, "本文件恰两处 require（helpers + facade）")
     H.eq("tests.helpers", mods[1], "其一为测试辅助")
-    H.eq("kernel.expr", mods[2], "其二为表达式 facade（纯库入口）")
+    H.eq("kernel.common.expr", mods[2], "其二为表达式 facade（纯库入口）")
     local allowed = {
         ["tests.helpers"] = true,
-        ["kernel.expr"] = true,
-        ["kernel.expr.parser"] = true,
-        ["kernel.expr.evaluator"] = true,
+        ["kernel.common.expr"] = true,
+        ["kernel.common.expr.parser"] = true,
+        ["kernel.common.expr.evaluator"] = true,
     }
     for _, mod in ipairs(mods) do
         H.truthy(allowed[mod] ~= nil, "越权依赖: " .. mod)
@@ -563,10 +563,10 @@ end)
 H.test("绑定：kernel/expr 三文件 require 复扫仅白名单（kernel.util + 兄弟模块，§8 同准则）", function()
     local allowed = {
         ["kernel.util"] = true,
-        ["kernel.expr.parser"] = true,
-        ["kernel.expr.evaluator"] = true,
+        ["kernel.common.expr.parser"] = true,
+        ["kernel.common.expr.evaluator"] = true,
     }
-    for _, rel in ipairs({ "kernel/expr/parser.lua", "kernel/expr/evaluator.lua", "kernel/expr/init.lua" }) do
+    for _, rel in ipairs({ "kernel/common/expr/parser.lua", "kernel/common/expr/evaluator.lua", "kernel/common/expr/init.lua" }) do
         local src = read_repo_file(rel)
         local mods, bad = scan_requires(src)
         H.falsy(bad, rel .. " 不得出现动态/拼接 require（§8 判越权）")

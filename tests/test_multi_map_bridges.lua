@@ -36,7 +36,7 @@ local function clear_cache()
         "kernel.multi.map_machine", "kernel.multi.map",
         "kernel.multi.map_clock", "kernel.multi.map_mud",
         "kernel.multi.clock", "kernel.multi.mud",
-        "kernel.calendar",
+        "kernel.common.calendar",
     }) do package.loaded[name] = nil end
 end
 
@@ -339,7 +339,7 @@ H.test("④ 组合端到端：map+map_clock+clock 与 map+map_mud+mud 存读往�
 
     -- require 白名单静态守卫（恰 require 集合断言；world-map 合同 §4.3）。
     scan_requires(read_source("kernel/multi/map_clock.lua"),
-        { "kernel.util", "kernel.multi.session_state", "kernel.calendar" },
+        { "kernel.util", "kernel.multi.session_state", "kernel.common.calendar" },
         "map_clock.lua")
     scan_requires(read_source("kernel/multi/map_mud.lua"),
         { "kernel.util", "kernel.multi.session_state" }, "map_mud.lua")

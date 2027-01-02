@@ -33,7 +33,7 @@
 -- 零知悉——不在冻结常量追加扩展类型，保证 legacy 错误文案零漂移）。
 --
 -- require 白名单（合同 §4.2 冻结）：恰 kernel.util + kernel.multi.story_content
--- （Checker 复用）。时辰数据不 require kernel.calendar/kernel.clock——经 opts.clock
+-- （Checker 复用）。时辰数据不 require kernel.common.calendar/kernel.clock——经 opts.clock
 -- 注入（机器侧经 clock 端口 slot_names，同一数据两个注入口）。
 
 local util = require("kernel.util")

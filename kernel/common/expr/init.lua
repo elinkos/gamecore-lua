@@ -1,5 +1,5 @@
--- kernel/expr/init.lua -- 纯 Lua 5.1 表达式库 facade（合同 .zcode/expression-contract.md，冻结）。
--- 职责：仅组合 kernel/expr/parser.lua（词法 + 递归下降 + AST）与 kernel/expr/evaluator.lua
+-- kernel/common/expr/init.lua -- 纯 Lua 5.1 表达式库 facade（合同 .zcode/expression-contract.md，冻结）。
+-- 职责：仅组合 kernel/common/expr/parser.lua（词法 + 递归下降 + AST）与 kernel/common/expr/evaluator.lua
 -- （树求值）并转发调用。不复制实现、不吞异常——parser/evaluator 抛出的
 -- { code, message, location } 结构化错误表原样向上传播（异常保留，不做包装降级）；
 -- 宿主回调（variables/predicates 函数）不可信类型值与异常的处理归 evaluator（§5/§6）。
@@ -32,8 +32,8 @@
 -- 禁用执行通道（合同 §8）：本文件无 loadstring/load/dofile；require 仅限同目录
 --   parser/evaluator 两兄弟模块（tests/test_expr_integration.lua 有静态守卫用例）。
 
-local parser = require("kernel.expr.parser")
-local evaluator = require("kernel.expr.evaluator")
+local parser = require("kernel.common.expr.parser")
+local evaluator = require("kernel.common.expr.evaluator")
 
 local M = {}
 

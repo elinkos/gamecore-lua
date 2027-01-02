@@ -107,7 +107,7 @@ local files = {
     "tests/test_expr_integration.lua",
     "tests/test_expression_integration.lua",
     -- 表达式预扫预算批（合同 .zcode/expression-contract.md §C 修订 2026-11-22；
-    -- EXPRESSION-HANDOFF.md §8）：kernel/expr/evaluator.lua scan_ast DAG 安全重写
+    -- EXPRESSION-HANDOFF.md §8）：kernel/common/expr/evaluator.lua scan_ast DAG 安全重写
     -- （唯一节点记忆化 + 路径环检测 + 精确最大路径深度 + 独立预扫预算
     -- max_scan_steps，缺省 4096/随 max_nodes 放大），本文件为该轮独占专项：
     -- 深共享 DAG 快速有界 / 环 / 重复节点不同深度 / 死分支非法字面量 /
@@ -163,8 +163,8 @@ local files = {
     -- 只追加不删旧条目）
     "tests/test_story_command_recovery.lua",
     -- 可选 clock/time_keys 能力与限时剧情组合桥批（合同 .zcode/optional-time-contract.md
-    -- 2026-11-22；OPTIONAL-TIME-HANDOFF.md）：任务 A kernel/calendar.lua 纯日历算术单源
-    -- 提取（零依赖纯库，kernel.expr 先例）+ kernel/clock.lua 委托化（公共函数集/错误码/
+    -- 2026-11-22；OPTIONAL-TIME-HANDOFF.md）：任务 A kernel/common/calendar.lua 纯日历算术单源
+    -- 提取（零依赖纯库，kernel.common.expr 先例）+ kernel/clock.lua 委托化（公共函数集/错误码/
     -- 消息逐字保留，legacy 消费方零改动）+ kernel/multi/clock.lua 可选 clock 能力
     -- （requires={}，clock-only 会话可独立运行；def 拒一切 options），任务 B
     -- kernel/multi/time_keys.lua 可选限时能力（requires={"clock"} 显式依赖；运行态/清扫/
@@ -359,6 +359,8 @@ local files = {
     "tests/test_net_sync.lua",
     -- 类 UE GAS 跨品类技能、属性集与 Tag 裁决能力：
     "tests/test_abilities.lua",
+    -- 跨品类通用牌堆/回合队列模块及 runtime 懒加载验收：
+    "tests/test_cards_turn_queue.lua",
 }
 
 local load_failures = 0

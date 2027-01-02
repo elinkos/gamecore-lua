@@ -1,6 +1,6 @@
 -- tests/test_expr_evaluator.lua -- 表达式求值器专测（expression-contract.md 任务 B）。
 -- 输入全部按合同 §4 AST 字面量自建（手工构造节点表，不经解析器文件）；只依赖
--- kernel.expr.evaluator 与 tests.helpers。
+-- kernel.common.expr.evaluator 与 tests.helpers。
 -- 覆盖：§8 静态守卫（evaluator.lua 源码扫描）/ 严格三型 / and-or 短路（右节点访问数=0
 -- 双证：max_eval_steps 边界 + 右谓词零调用）/ ==/!= 跨型抛错 / 序比较仅 number /
 -- 谓词恒布尔 / 未知变量·谓词·arity / 步数与深度限制 / NaN-Inf 求值前与每步拒绝 /
@@ -15,7 +15,7 @@ local ROOT = tests_dir:match("^(.*)[/\\][^/\\]+$") or ".."
 package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 
 local H = require("tests.helpers")
-local evaluator = require("kernel.expr.evaluator")
+local evaluator = require("kernel.common.expr.evaluator")
 
 H.current_file = "tests/test_expr_evaluator.lua"
 
@@ -82,8 +82,8 @@ end
 ------------------------------------------------------------------
 
 H.test("§8 静态守卫：evaluator.lua 源码不含动态执行通道标识", function()
-    local file = io.open(ROOT .. "/kernel/expr/evaluator.lua", "r")
-    H.truthy(file ~= nil, "应能读取 kernel/expr/evaluator.lua")
+    local file = io.open(ROOT .. "/kernel/common/expr/evaluator.lua", "r")
+    H.truthy(file ~= nil, "应能读取 kernel/common/expr/evaluator.lua")
     local text = file:read("*a")
     file:close()
     H.truthy(#text > 0, "evaluator.lua 不应为空")

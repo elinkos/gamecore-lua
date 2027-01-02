@@ -1,4 +1,4 @@
--- kernel/expr/parser.lua -- 通用表达式解析器（expression-contract 任务 A，冻结实现）。
+-- kernel/common/expr/parser.lua -- 通用表达式解析器（expression-contract 任务 A，冻结实现）。
 -- 合同：lua-rpg/.zcode/expression-contract.md（冻结）。
 --   §3 词法/文法：手写词法 + 递归下降；语法集即 C# 实际全集（StoryCompiler.cs:359-369 确证
 --   var/pred→call/not/and/or/==/!=/>/>=/</<=，无算术）；比较不结合；同级 and/or 左结合。

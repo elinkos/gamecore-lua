@@ -37,3 +37,10 @@
 示例启动：
 - `python -I examples/multi_battle/run_example.py`
 - `python -I examples/multi_cross_engine/run_example.py`
+
+## 新增模块与彻底去耦合更新（2027-01）
+
+- **`kernel/common/calendar.lua` 与 `kernel/common/expr/`**：纯工具已从顶层旧 `kernel/` 迁移至 `kernel/common/`，`kernel/multi/*` 对顶层旧 `kernel/` 零引用。
+- **`kernel/multi/runtime.lua` 按需懒加载**：顶部改为 `CAP_LOADERS` 懒加载表（保留字面 `require` 供 Defold 打包器与静态守卫识别），运行期仅加载实际启用的模块。
+- **`kernel/multi/cards.lua`**：跨品类确定性牌堆/手牌/弃牌/消耗管理（支持外部 `random.next_int` 端口或内置确定性 LCG、手牌上限、自动重洗与完整存读往返）。
+- **`kernel/multi/turn_queue.lua`**：跨品类回合队列、先攻排序（`initiative` 降序 + `id` 字典序）、阶段与行动点（AP）控制器（完整存读往返）。

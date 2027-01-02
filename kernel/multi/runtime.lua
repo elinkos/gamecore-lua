@@ -8,46 +8,54 @@ local util = require("kernel.util")
 local multi = require("kernel.multi.game")
 local json_codec = require("kernel.multi.json")
 
-local cap_clock = require("kernel.multi.clock")
-local cap_time_keys = require("kernel.multi.time_keys")
-local cap_wallet = require("kernel.multi.resources.wallet")
-local cap_inventory = require("kernel.multi.resources.inventory")
-local cap_transact = require("kernel.multi.resources.transact")
-local cap_rules = require("kernel.multi.resources.rules")
-local cap_expression = require("kernel.multi.resources.expression")
-local cap_shop = require("kernel.multi.resources.shop")
-local cap_chest = require("kernel.multi.resources.chest")
+-- 按需懒加载表：保留字面模块路径供 Defold 打包器与静态守卫识别，运行期仅加载实际启用的模块。
+local CAP_LOADERS = {
+    clock = function() return require("kernel.multi.clock") end,
+    time_keys = function() return require("kernel.multi.time_keys") end,
+    wallet = function() return require("kernel.multi.resources.wallet") end,
+    inventory = function() return require("kernel.multi.resources.inventory") end,
+    transact = function() return require("kernel.multi.resources.transact") end,
+    rules = function() return require("kernel.multi.resources.rules") end,
+    expression = function() return require("kernel.multi.resources.expression") end,
+    shop = function() return require("kernel.multi.resources.shop") end,
+    chest = function() return require("kernel.multi.resources.chest") end,
+    story = function() return require("kernel.multi.story") end,
+    story_time_keys = function() return require("kernel.multi.story_time_keys") end,
+    story_resources = function() return require("kernel.multi.story_resources") end,
+    story_rpg_commands = function() return require("kernel.multi.story_rpg_commands") end,
+    mud = function() return require("kernel.multi.mud") end,
+    mud_story = function() return require("kernel.multi.mud_story") end,
+    mud_clock = function() return require("kernel.multi.mud_clock") end,
+    mud_resources = function() return require("kernel.multi.mud_resources") end,
+    mud_time_keys = function() return require("kernel.multi.mud_time_keys") end,
+    map = function() return require("kernel.multi.map") end,
+    map_clock = function() return require("kernel.multi.map_clock") end,
+    map_mud = function() return require("kernel.multi.map_mud") end,
+    world_events = function() return require("kernel.multi.world_events") end,
+    world_events_story = function() return require("kernel.multi.world_events_story") end,
+    world_events_resources = function() return require("kernel.multi.world_events_resources") end,
+    mud_world_events = function() return require("kernel.multi.mud_world_events") end,
+    battle = function() return require("kernel.multi.battle") end,
+    simulation = function() return require("kernel.multi.simulation") end,
+    status_effects = function() return require("kernel.multi.status_effects") end,
+    localization = function() return require("kernel.multi.localization") end,
+    utility_ai = function() return require("kernel.multi.utility_ai") end,
+    quests = function() return require("kernel.multi.quests") end,
+    story_quests = function() return require("kernel.multi.story_quests") end,
+    map_world_events = function() return require("kernel.multi.map_world_events") end,
+    net_sync = function() return require("kernel.multi.net_sync") end,
+    abilities = function() return require("kernel.multi.abilities") end,
+    cards = function() return require("kernel.multi.cards") end,
+    turn_queue = function() return require("kernel.multi.turn_queue") end,
+}
 
-local cap_story = require("kernel.multi.story")
-local cap_story_time_keys = require("kernel.multi.story_time_keys")
-local cap_story_resources = require("kernel.multi.story_resources")
-local cap_story_rpg_commands = require("kernel.multi.story_rpg_commands")
-
-local cap_mud = require("kernel.multi.mud")
-local cap_mud_story = require("kernel.multi.mud_story")
-local cap_mud_clock = require("kernel.multi.mud_clock")
-local cap_mud_resources = require("kernel.multi.mud_resources")
-local cap_mud_time_keys = require("kernel.multi.mud_time_keys")
-
-local cap_map = require("kernel.multi.map")
-local cap_map_clock = require("kernel.multi.map_clock")
-local cap_map_mud = require("kernel.multi.map_mud")
-
-local cap_world_events = require("kernel.multi.world_events")
-local cap_world_events_story = require("kernel.multi.world_events_story")
-local cap_world_events_resources = require("kernel.multi.world_events_resources")
-local cap_mud_world_events = require("kernel.multi.mud_world_events")
-
-local cap_battle = require("kernel.multi.battle")
-local cap_simulation = require("kernel.multi.simulation")
-local cap_status_effects = require("kernel.multi.status_effects")
-local cap_localization = require("kernel.multi.localization")
-local cap_utility_ai = require("kernel.multi.utility_ai")
-local cap_quests = require("kernel.multi.quests")
-local cap_story_quests = require("kernel.multi.story_quests")
-local cap_map_world_events = require("kernel.multi.map_world_events")
-local cap_net_sync = require("kernel.multi.net_sync")
-local cap_abilities = require("kernel.multi.abilities")
+local function load_cap(key)
+    local fn = CAP_LOADERS[key]
+    if fn == nil then
+        util.fail("invalid_argument", "runtime 未知能力模块：" .. tostring(key))
+    end
+    return fn()
+end
 
 local M = {}
 
@@ -176,6 +184,7 @@ local CONTENT_FILE_MAPPINGS = {
     { target = "quests", manifest_key = "quests", config_keys = { "questsFile", "quests_file" } },
     { target = "status_effects", manifest_key = "status_effects", config_keys = { "statusEffectsFile", "status_effects_file" } },
     { target = "abilities", manifest_key = "abilities", config_keys = { "abilitiesFile", "abilities_file" } },
+    { target = "cards", manifest_key = "cards", config_keys = { "cardsFile", "cards_file" } },
 }
 
 function M.load_content(content_source, manifest)
@@ -322,6 +331,28 @@ local function resolve_enable_flags(options, content)
         if c.localization ~= nil then e.localization = true end
         if c.status_effects ~= nil then e.status_effects = true end
         if c.abilities ~= nil then e.abilities = true end
+        if c.cards ~= nil then e.cards = true end
+    end
+
+    if options.enable_cards == false then
+        e.cards = nil
+    else
+        local card_cfg = options.cards ~= nil and options.cards or (not explicit_base and cfg_pick(gc, "cards", "cardsConfig") or nil)
+        if card_cfg ~= nil then
+            e.cards = card_cfg
+        elseif options.enable_cards == true or (not explicit_base and cfg_pick(gc, "enableCards", "enable_cards")) then
+            e.cards = e.cards or true
+        end
+    end
+    if options.enable_turn_queue == false then
+        e.turn_queue = nil
+    else
+        local tq_cfg = options.turn_queue ~= nil and options.turn_queue or (not explicit_base and cfg_pick(gc, "turnQueue", "turn_queue") or nil)
+        if tq_cfg ~= nil then
+            e.turn_queue = tq_cfg
+        elseif options.enable_turn_queue == true or (not explicit_base and cfg_pick(gc, "enableTurnQueue", "enable_turn_queue")) then
+            e.turn_queue = e.turn_queue or true
+        end
     end
 
     if options.enable_abilities == false then
@@ -470,51 +501,67 @@ function M.compose_capabilities(options)
 
     -- 基础无前置能力
     if en.clock then
-        caps[#caps + 1] = cap_clock.def{}
+        caps[#caps + 1] = load_cap("clock").def{}
     end
     if en.time_keys then
-        caps[#caps + 1] = cap_time_keys.def{}
+        caps[#caps + 1] = load_cap("time_keys").def{}
     end
     if en.wallet then
-        caps[#caps + 1] = cap_wallet.def{}
+        caps[#caps + 1] = load_cap("wallet").def{}
     end
     if en.inventory then
-        caps[#caps + 1] = cap_inventory.def{}
+        caps[#caps + 1] = load_cap("inventory").def{}
     end
     if en.transact then
-        caps[#caps + 1] = cap_transact.def{}
+        caps[#caps + 1] = load_cap("transact").def{}
     end
     if en.rules then
-        caps[#caps + 1] = cap_rules.def{}
+        caps[#caps + 1] = load_cap("rules").def{}
     end
     if en.expression then
         local expr_opts = type(en.expression) == "table" and en.expression
             or { effects = en.rules == true }
-        caps[#caps + 1] = cap_expression.def(expr_opts)
+        caps[#caps + 1] = load_cap("expression").def(expr_opts)
     end
     if en.shop then
-        caps[#caps + 1] = cap_shop.def()
+        caps[#caps + 1] = load_cap("shop").def()
     end
     if en.chest then
-        caps[#caps + 1] = cap_chest.def()
+        caps[#caps + 1] = load_cap("chest").def()
     end
     if en.simulation then
         local sim_opts = type(en.simulation) == "table" and en.simulation or nil
-        caps[#caps + 1] = cap_simulation.def(sim_opts)
+        caps[#caps + 1] = load_cap("simulation").def(sim_opts)
     end
     if en.status_effects then
-        caps[#caps + 1] = cap_status_effects.def()
+        caps[#caps + 1] = load_cap("status_effects").def()
     end
     if en.abilities then
         local ab_opts = type(en.abilities) == "table" and en.abilities or nil
-        caps[#caps + 1] = cap_abilities.def(ab_opts)
+        caps[#caps + 1] = load_cap("abilities").def(ab_opts)
+    end
+    if en.cards then
+        local card_opts = {}
+        if type(en.cards) == "table" then
+            for k, v in pairs(en.cards) do
+                card_opts[k] = (k == "random") and v or util.deepcopy(v)
+            end
+        end
+        if card_opts.random == nil and options.random ~= nil then
+            card_opts.random = options.random
+        end
+        caps[#caps + 1] = load_cap("cards").def(card_opts)
+    end
+    if en.turn_queue then
+        local tq_opts = type(en.turn_queue) == "table" and util.deepcopy(en.turn_queue) or nil
+        caps[#caps + 1] = load_cap("turn_queue").def(tq_opts)
     end
     if en.localization then
         local loc_opts = type(en.localization) == "table" and en.localization or nil
-        caps[#caps + 1] = cap_localization.def(loc_opts)
+        caps[#caps + 1] = load_cap("localization").def(loc_opts)
     end
     if en.utility_ai then
-        caps[#caps + 1] = cap_utility_ai.def()
+        caps[#caps + 1] = load_cap("utility_ai").def()
     end
     if en.net_sync then
         local net_opts = {}
@@ -527,14 +574,14 @@ function M.compose_capabilities(options)
         if options.net_transport ~= nil and net_opts.transport == nil then
             net_opts.transport = options.net_transport
         end
-        caps[#caps + 1] = cap_net_sync.def(net_opts)
+        caps[#caps + 1] = load_cap("net_sync").def(net_opts)
     end
     if en.quests then
         local allow_q_rewards = (en.rules == true)
         if type(en.quests) == "table" and en.quests.allow_rewards ~= nil then
             allow_q_rewards = en.quests.allow_rewards == true
         end
-        caps[#caps + 1] = cap_quests.def{ allow_rewards = allow_q_rewards }
+        caps[#caps + 1] = load_cap("quests").def{ allow_rewards = allow_q_rewards }
     end
 
     -- Story 及其可选扩展桥
@@ -552,6 +599,7 @@ function M.compose_capabilities(options)
         end
 
         if en.time_keys and (en.story_time_keys ~= false) then
+            local cap_story_time_keys = load_cap("story_time_keys")
             local tk_kit = cap_story_time_keys.wire()
             kits.story_time_keys = tk_kit
             merge_tables(predicates, tk_kit.predicates)
@@ -560,6 +608,7 @@ function M.compose_capabilities(options)
         end
 
         if (en.wallet and en.inventory) and (en.story_resources ~= false) then
+            local cap_story_resources = load_cap("story_resources")
             local res_effects = en.rules == true
             local sr_kit = cap_story_resources.wire{ effects = res_effects }
             kits.story_resources = sr_kit
@@ -571,6 +620,7 @@ function M.compose_capabilities(options)
 
         if en.rules and (en.story_rpg_commands ~= false)
             and (en.story_rpg_commands == true or type(en.story_rpg_commands) == "table" or options.default_currency ~= nil or cfg_pick(gc, "defaultCurrency", "default_currency") ~= nil) then
+            local cap_story_rpg_commands = load_cap("story_rpg_commands")
             local rpg_opts = type(en.story_rpg_commands) == "table" and util.deepcopy(en.story_rpg_commands) or {}
             if rpg_opts.default_currency == nil then
                 rpg_opts.default_currency = options.default_currency or cfg_pick(gc, "defaultCurrency", "default_currency")
@@ -582,6 +632,7 @@ function M.compose_capabilities(options)
         end
 
         if en.quests and (en.story_quests ~= false) then
+            local cap_story_quests = load_cap("story_quests")
             local sq_kit = cap_story_quests.wire()
             kits.story_quests = sq_kit
             merge_tables(predicates, sq_kit.predicates)
@@ -621,7 +672,7 @@ function M.compose_capabilities(options)
         if merged_vars ~= nil then
             story_opts.variables = merged_vars
         end
-        caps[#caps + 1] = cap_story.def(story_opts)
+        caps[#caps + 1] = load_cap("story").def(story_opts)
     end
 
     -- MUD 及其可选扩展桥
@@ -638,31 +689,35 @@ function M.compose_capabilities(options)
         end
 
         if en.story and (en.mud_story ~= false) then
+            local cap_mud_story = load_cap("mud_story")
             local ms_kit = cap_mud_story.wire()
             kits.mud_story = ms_kit
             mud_opts.story_kit = ms_kit
             bridge_defs[#bridge_defs + 1] = cap_mud_story.def{ kit = ms_kit }
         end
         if en.clock and (en.mud_clock ~= false) then
+            local cap_mud_clock = load_cap("mud_clock")
             local mc_kit = cap_mud_clock.wire()
             kits.mud_clock = mc_kit
             mud_opts.clock_kit = mc_kit
             bridge_defs[#bridge_defs + 1] = cap_mud_clock.def{ kit = mc_kit }
         end
         if en.rules and (en.mud_resources ~= false) then
+            local cap_mud_resources = load_cap("mud_resources")
             local mr_kit = cap_mud_resources.wire{ effects = true }
             kits.mud_resources = mr_kit
             mud_opts.resources_kit = mr_kit
             bridge_defs[#bridge_defs + 1] = cap_mud_resources.def{ effects = true, kit = mr_kit }
         end
         if en.time_keys and (en.mud_time_keys ~= false) then
+            local cap_mud_time_keys = load_cap("mud_time_keys")
             local mtk_kit = cap_mud_time_keys.wire()
             kits.mud_time_keys = mtk_kit
             mud_opts.time_keys_kit = mtk_kit
             bridge_defs[#bridge_defs + 1] = cap_mud_time_keys.def{ kit = mtk_kit }
         end
 
-        caps[#caps + 1] = cap_mud.def(mud_opts)
+        caps[#caps + 1] = load_cap("mud").def(mud_opts)
     end
 
     -- Map 及其可选扩展桥
@@ -678,18 +733,20 @@ function M.compose_capabilities(options)
                 or cfg_pick(gc, "initialZoneId", "initial_zone_id")
         end
         if en.clock and (en.map_clock ~= false) then
+            local cap_map_clock = load_cap("map_clock")
             local mapc_kit = cap_map_clock.wire()
             kits.map_clock = mapc_kit
             map_opts.clock_kit = mapc_kit
             bridge_defs[#bridge_defs + 1] = cap_map_clock.def{ kit = mapc_kit }
         end
         if en.mud and (en.map_mud ~= false) then
+            local cap_map_mud = load_cap("map_mud")
             local mapm_kit = cap_map_mud.wire()
             kits.map_mud = mapm_kit
             map_opts.mud_kit = mapm_kit
             bridge_defs[#bridge_defs + 1] = cap_map_mud.def{ kit = mapm_kit }
         end
-        caps[#caps + 1] = cap_map.def(map_opts)
+        caps[#caps + 1] = load_cap("map").def(map_opts)
     end
 
     -- World Events 及其可选桥接
@@ -703,18 +760,20 @@ function M.compose_capabilities(options)
         if we_opts.random == nil and options.random ~= nil then
             we_opts.random = options.random
         end
-        caps[#caps + 1] = cap_world_events.def(we_opts)
+        caps[#caps + 1] = load_cap("world_events").def(we_opts)
 
         if en.story and en.world_events_story then
             local wes_mapping = type(en.world_events_story) == "table" and en.world_events_story.mapping or {}
-            bridge_defs[#bridge_defs + 1] = cap_world_events_story.def{ mapping = wes_mapping }
+            bridge_defs[#bridge_defs + 1] = load_cap("world_events_story").def{ mapping = wes_mapping }
         end
         if en.rules and (en.world_events_resources ~= false) then
+            local cap_world_events_resources = load_cap("world_events_resources")
             local wer_kit = cap_world_events_resources.wire{ effects = true }
             kits.world_events_resources = wer_kit
             bridge_defs[#bridge_defs + 1] = cap_world_events_resources.def{ effects = true, kit = wer_kit }
         end
         if en.mud and (en.mud_world_events ~= false) then
+            local cap_mud_world_events = load_cap("mud_world_events")
             local mwe_kit = cap_mud_world_events.wire()
             kits.mud_world_events = mwe_kit
             bridge_defs[#bridge_defs + 1] = cap_mud_world_events.def{ kit = mwe_kit }
@@ -723,13 +782,13 @@ function M.compose_capabilities(options)
 
     -- Battle
     if en.battle then
-        caps[#caps + 1] = cap_battle
+        caps[#caps + 1] = load_cap("battle")
     end
 
     -- Map ↔ World Events 桥接（显式配置 map_world_events 或开启）
     if en.map and en.world_events and en.map_world_events then
         local mwe_opts = type(en.map_world_events) == "table" and en.map_world_events or nil
-        bridge_defs[#bridge_defs + 1] = cap_map_world_events.def(mwe_opts)
+        bridge_defs[#bridge_defs + 1] = load_cap("map_world_events").def(mwe_opts)
     end
 
     -- 桥定义排在末端注册（capability 依赖拓扑自动排序的显式清晰序）
@@ -878,6 +937,10 @@ local RUNTIME_OPT_KEYS = {
     net_transport = true,
     enable_abilities = true,
     abilities = true,
+    enable_cards = true,
+    cards = true,
+    enable_turn_queue = true,
+    turn_queue = true,
     migrations = true,
     world_event_story_mapping = true,
     predicates = true,
@@ -966,6 +1029,10 @@ function M.new_runtime(options)
             net_transport = opt_or(override.net_transport, options.net_transport),
             enable_abilities = opt_or(override.enable_abilities, options.enable_abilities),
             abilities = opt_or(override.abilities, options.abilities),
+            enable_cards = opt_or(override.enable_cards, options.enable_cards),
+            cards = opt_or(override.cards, options.cards),
+            enable_turn_queue = opt_or(override.enable_turn_queue, options.enable_turn_queue),
+            turn_queue = opt_or(override.turn_queue, options.turn_queue),
             world_event_story_mapping = override.world_event_story_mapping or options.world_event_story_mapping,
             predicates = override.predicates or options.predicates,
             commands = override.commands or options.commands,

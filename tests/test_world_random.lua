@@ -339,7 +339,7 @@ H.test("⑧ require 白名单恰 kernel/util.lua；清缓存加载后 legacy 十
         "kernel.init", "kernel.state", "kernel.content_loader", "kernel.save_service",
         "kernel.mud_engine", "kernel.mud_conditions", "kernel.story_engine",
         "kernel.story_predicates", "kernel.clock", "kernel.time_keys",
-        "kernel.expr", "bit32", "bit",
+        "kernel.common.expr", "bit32", "bit",
     }
     package.loaded["kernel.multi.world_random"] = nil
     for _, name in ipairs(forbidden) do

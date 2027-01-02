@@ -950,10 +950,10 @@ local FORBIDDEN_TOKENS = { "loadstring", "dofile", "load(" }
 local ALLOWED_REQUIRES = {
     ["kernel.util"] = true,
     ["kernel.multi.session_state"] = true,
-    ["kernel.expr"] = true,
+    ["kernel.common.expr"] = true,
 }
 
-H.test("静态守卫：桥文件无 loadstring/dofile/load( ；require 白名单恰 kernel.util+session_state+kernel.expr；无 legacy",
+H.test("静态守卫：桥文件无 loadstring/dofile/load( ；require 白名单恰 kernel.util+session_state+kernel.common.expr；无 legacy",
 function()
     local file = io.open(ROOT .. "/" .. BRIDGE_FILE, "r")
     H.truthy(file ~= nil, "桥文件应存在: " .. BRIDGE_FILE)
@@ -984,7 +984,7 @@ function()
         end
     end
     table.sort(listed)
-    assert_eq_table({ "kernel.expr", "kernel.multi.session_state", "kernel.util" },
+    assert_eq_table({ "kernel.common.expr", "kernel.multi.session_state", "kernel.util" },
         listed, "require 白名单恰三项（零 legacy 十模块）")
 end)
 
@@ -1001,7 +1001,7 @@ function()
     H.truthy(package.loaded["kernel.multi.game"] ~= nil, "multi 底座应已加载")
     H.truthy(package.loaded["kernel.multi.resources.expression"] ~= nil,
         "expression 桥接模块应已加载")
-    H.truthy(package.loaded["kernel.expr"] ~= nil, "expr 库应已加载（唯一跨族链接）")
+    H.truthy(package.loaded["kernel.common.expr"] ~= nil, "expr 库应已加载（唯一跨族链接）")
 end)
 
 ------------------------------------------------------------------

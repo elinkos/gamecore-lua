@@ -1,11 +1,11 @@
--- kernel/calendar.lua -- 纯日历算术单源（逻辑时钟共用底层，零依赖纯库）。
+-- kernel/common/calendar.lua -- 纯日历算术单源（逻辑时钟共用底层，零依赖纯库）。
 -- 合同：.zcode/optional-time-contract.md §2（任务 A 独占；反分叉单源）。
 -- 12 时辰/日、30 日/月、12 月/年；起始于 1年1月1日·辰时（chen）。
 -- 行为对齐原工程 src/Game.Core/Model/ClockState.cs：AdvanceTimeSlots 的跨日进位算法一致。
 --
 -- 定位：kernel/clock.lua:9-107 的常量与纯算术逐行提取单源——legacy kernel/clock.lua
 -- 与 kernel/multi/clock.lua 两侧统一经此模块，禁止复制两份算术长期分叉。
--- 零 require（连 kernel.util 也不 require，先例 kernel.expr 零依赖纯库——
+-- 零 require（连 kernel.util 也不 require，先例 kernel.common.expr 零依赖纯库——
 -- kernel/multi/story.lua:12-13）：校验与错误消息留在各包装层（kernel/clock.lua 的
 -- save_invalid/invalid_argument、kernel/multi/clock.lua 的 invalid_argument），本模块
 -- 只做常量与算术——amount/字段不合法时行为未定义，调用方必须先自行校验

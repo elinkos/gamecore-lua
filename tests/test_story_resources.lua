@@ -273,7 +273,7 @@ H.test("①a 静态守卫：story_resources require 白名单恰三（util/sessi
     local src_story = read_source("kernel/multi/story.lua")
     scan_requires(src_story, {
         "kernel.util", "kernel.multi.session_state", "kernel.multi.story_machine",
-        "kernel.multi.story_content", "kernel.expr",
+        "kernel.multi.story_content", "kernel.common.expr",
     }, "kernel/multi/story.lua（require 白名单冻结不变=story 零改动的源级证据）")
     for _, banned in ipairs({ "loadstring", "dofile", "io.open", "os.execute" }) do
         if src_bridge:find(banned, 1, true) then

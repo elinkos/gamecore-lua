@@ -144,7 +144,7 @@ end
 --   MAX_CHAIN_EVENTS：单次顶层调用（try_trigger/trigger_required）内分支级联允许
 --     应用的 RecordAndApply 总帧数。非 once 互环/自环（A→B→A、A→A）在第 65 帧入口
 --     精确 fail(invalid_argument)，绝不触栈溢出；once&&seen 终止环不受影响（探针③
---     基线 total=2 保持）。取值对齐仓库先例 kernel/expr/evaluator.lua DEFAULT_MAX_DEPTH
+--     基线 total=2 保持）。取值对齐仓库先例 kernel/common/expr/evaluator.lua DEFAULT_MAX_DEPTH
 --     =64。错误消息携带完整链路径；已应用事件不回滚（链非原子，见错误消息与 HANDOFF）。
 --   MAX_EXPR_DEPTH：条件表达式装配期嵌套深度上限（build_expr 递归；对齐 evaluator
 --     缺省 64）。装配期精确 fail，运行期 eval_expr 递归深度被构建期同一上限约束。

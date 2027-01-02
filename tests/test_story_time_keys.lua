@@ -58,7 +58,7 @@ local function clear_cache()
     for _, name in ipairs(FORBIDDEN_LEGACY) do package.loaded[name] = nil end
     for _, name in ipairs(SOURCE_FAMILY) do package.loaded[name] = nil end
     for _, name in ipairs(MULTI_MODULES) do package.loaded[name] = nil end
-    package.loaded["kernel.calendar"] = nil
+    package.loaded["kernel.common.calendar"] = nil
 end
 
 local function assert_forbidden_absent(where)
@@ -251,7 +251,7 @@ H.test("①a 静态守卫：story_time_keys require 白名单恰 {kernel.util, k
     -- 桥源码不出现能力源文件 dotted require（黑盒依赖合同签名，§7）。
     for _, mod in ipairs({
         "kernel.multi.story", "kernel.multi.story_machine", "kernel.multi.story_content",
-        "kernel.multi.clock", "kernel.multi.time_keys", "kernel.calendar",
+        "kernel.multi.clock", "kernel.multi.time_keys", "kernel.common.calendar",
         "kernel.clock", "kernel.time_keys",
     }) do
         if src:find(mod, 1, true) then
@@ -261,7 +261,7 @@ H.test("①a 静态守卫：story_time_keys require 白名单恰 {kernel.util, k
     -- story 能力 require 白名单冻结不变（story 零改动的源级证据）。
     scan_requires(read_source("kernel/multi/story.lua"), {
         "kernel.util", "kernel.multi.session_state", "kernel.multi.story_machine",
-        "kernel.multi.story_content", "kernel.expr",
+        "kernel.multi.story_content", "kernel.common.expr",
     }, "kernel/multi/story.lua（白名单冻结不变）")
 end)
 
@@ -279,7 +279,7 @@ H.test("①b 加载隔离：清缓存单独 require 桥 → legacy 十键/资源
         end
     end
     -- clock 族（calendar/clock/time_keys 能力）也不得被桥连带（require 白名单恰二）。
-    for _, name in ipairs({ "kernel.calendar", "kernel.multi.clock", "kernel.multi.time_keys" }) do
+    for _, name in ipairs({ "kernel.common.calendar", "kernel.multi.clock", "kernel.multi.time_keys" }) do
         if package.loaded[name] ~= nil then
             H.fail("require 桥之后 package.loaded 出现 clock 族模块 " .. name)
         end
@@ -289,7 +289,7 @@ H.test("①b 加载隔离：清缓存单独 require 桥 → legacy 十键/资源
     time_keys_cap = require("kernel.multi.time_keys")
     story_cap = require("kernel.multi.story")
     multi = require("kernel.multi.game")
-    calendar = require("kernel.calendar")
+    calendar = require("kernel.common.calendar")
 
     local kit = bridge.wire()
     local game = compose("iso-load", kit, DOC_PURE)

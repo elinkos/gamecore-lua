@@ -1,4 +1,4 @@
--- kernel/expr/evaluator.lua -- 表达式树求值器（纯 Lua 5.1；.zcode/expression-contract.md §4/§5/§6/§7）。
+-- kernel/common/expr/evaluator.lua -- 表达式树求值器（纯 Lua 5.1；.zcode/expression-contract.md §4/§5/§6/§7）。
 -- 语法集 = C# 实际全集（StoryCompiler.cs:359-369：var/pred/not/and/or/==/!=/>/>=/</<=，无算术）。
 -- 求值语义逐条对证 StoryRunner.cs:209-252：谓词返回恒布尔（:222）、not/and/or 操作数
 -- RequireBoolean（:224-243）、and 左假不评右 / or 左真不评右（:237-238）、==/!= 跨型抛
@@ -6,7 +6,7 @@
 --
 -- 本文件不含任何动态执行通道（无字符串编解码执行、无外部模块加载）；求值只吃 §4 冻结 AST，
 -- 解析归解析器文件。模块依赖为零：错误表直接 error() 抛出（合同 §7 明文豁免 util.fail
--- 无位置参数），kernel/expr/*.lua 允许的 kernel.util 依赖亦不使用。
+-- 无位置参数），kernel/common/expr/*.lua 允许的 kernel.util 依赖亦不使用。
 --
 -- Lua 语义取舍（合同 §9，本文件相关项）：
 --   1) 三型严格 boolean/number/string：nil/0/"" 不再"为真"，对齐 RequireBoolean。

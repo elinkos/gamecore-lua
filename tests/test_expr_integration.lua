@@ -14,8 +14,8 @@
 --   执行表达式样例（§8 末行），不重置 H.results 公共统计；不 require 其他测试文件；
 --   package.path 前置与 run_tests.lua:12 同法，独立可运行自验。
 -- 接线说明：本文件接入 tests/run_tests.lua 由外层最终串行集成者统一追加（集成批 ask 的
---   接线职责按主控指示移交，本批不改 run_tests.lua）；在 A/B 交付（kernel/expr/parser.lua、
---   kernel/expr/evaluator.lua）落盘前，本文件加载会因缺模块失败——属预期，联调归最终集成者。
+--   接线职责按主控指示移交，本批不改 run_tests.lua）；在 A/B 交付（kernel/common/expr/parser.lua、
+--   kernel/common/expr/evaluator.lua）落盘前，本文件加载会因缺模块失败——属预期，联调归最终集成者。
 
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local tests_dir = source:match("^(.*)[/\\][^/\\]+$") or "."
@@ -23,7 +23,7 @@ local ROOT = tests_dir:match("^(.*)[/\\][^/\\]+$") or ".."
 package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 
 local H = require("tests.helpers")
-local expr = require("kernel.expr")
+local expr = require("kernel.common.expr")
 
 H.current_file = "tests/test_expr_integration.lua"
 
@@ -359,9 +359,9 @@ end)
 ------------------------------------------------------------------
 
 local EXPR_FILES = {
-    "kernel/expr/parser.lua",
-    "kernel/expr/evaluator.lua",
-    "kernel/expr/init.lua",
+    "kernel/common/expr/parser.lua",
+    "kernel/common/expr/evaluator.lua",
+    "kernel/common/expr/init.lua",
 }
 
 local FORBIDDEN_TOKENS = { "loadstring", "dofile", "load(" }
@@ -369,8 +369,8 @@ local FORBIDDEN_TOKENS = { "loadstring", "dofile", "load(" }
 -- require 白名单：kernel.util（§10 唯一 kernel 依赖）+ expr 内两兄弟模块（facade 组合所需）。
 local ALLOWED_REQUIRES = {
     ["kernel.util"] = true,
-    ["kernel.expr.parser"] = true,
-    ["kernel.expr.evaluator"] = true,
+    ["kernel.common.expr.parser"] = true,
+    ["kernel.common.expr.evaluator"] = true,
 }
 
 -- 去 Lua 注释（-- 行注释与 --[[…]] 块注释）与字符串字面量内容（含转义，整体消费）：
@@ -560,11 +560,11 @@ H.test("§8静态守卫:守卫自身对污染/干净样例双向自检（防守�
     -- require 扫描：串内提及不提取；代码 require 提取；动态参数判越权。
     local mods, bad = scan_requires('local hint = "请勿 require \'evil.mod\'"\n'
         .. 'local u = require("kernel.util")\n'
-        .. "local v = require 'kernel.expr.parser'")
+        .. "local v = require 'kernel.common.expr.parser'")
     H.falsy(bad, "合法 require 不得判越权")
     H.eq(2, #mods, "串内提及不得计入，代码 require 应提取")
     H.eq("kernel.util", mods[1])
-    H.eq("kernel.expr.parser", mods[2])
+    H.eq("kernel.common.expr.parser", mods[2])
     local _, bad2 = scan_requires("local m = req_var; local r = my_require('x')")
     H.falsy(bad2, "标识符含 require 词素不得触发（词边界）")
     local _, bad3 = scan_requires("local r = require(dyn)")
